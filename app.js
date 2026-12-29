@@ -4,6 +4,26 @@ const $ = (s, root = document) => root.querySelector(s);
 const app = $("#app");
 let db, me = null, sort = "Hot", term = "", replyTo = null, turn = 0, toastTimer;
 let picked = null; // photo waiting to be sent: { blob, url }
+const cache = new Map();   // pages already seen, so they open instantly
+const known = new Map();   // posts already loaded
+let outbox = [];           // posts and comments still being sent
+let commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
+const dbReady = new Promise((done) => (ready = done));
+const store = {
+  get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const paths = {
+  up: '<path d="M12 4l9 15H3z"/>', down: '<path d="M12 20L3 5h18z"/>',
+  comment: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/>',
+  like: '<path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3l-1 4h6c1.300 0 2.200 1.200 1.900 2.400l-1.700 6c-.3 1-1.200 1.600-2.200 1.600H7"/>',
+  mask: '<path d="M3 8c3-2 6-1 9 0 3-1 6-2 9 0 0 6-2 9-5 9-2 0-2.500-2-4-2s-2 2-4 2c-3 0-5-3-5-9z"/><path d="M7 11h2M15 11h2"/>',
+  send: '<path d="M4 4l17 8-17 8 3-8zM7 12h14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
+const frame = (url) => url ? `<div class="frame"><img class="back" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"><img class="front" src="${esc(url)}" alt="Attached photo" loading="lazy" decoding="async"></div>` : "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ok = ({ data, error }) => { if (error) throw error; return data; };
@@ -33,7 +53,7 @@ function toast(text, bad = false) {
   const t = $("#toast");
   clearTimeout(toastTimer);
   t.className = bad ? "bad" : "";
-  t.innerHTML = `<span>${esc(text)}</span><button data-act="closetoast" aria-label="Close">✕</button>`;
+  t.innerHTML = `<span>${esc(text)}</span><button data-act="closetoast" aria-label="Close">${icon("close")}</button>`;
   t.hidden = false;
   toastTimer = setTimeout(() => (t.hidden = true), bad ? 7000 : 3000);
 }
@@ -54,7 +74,7 @@ async function marks(posts) {
   ]);
   return { votes: Object.fromEntries(ok(v).map((x) => [x.post_id, x.value])), saved: new Set(ok(s).map((x) => x.post_id)), own: new Set(ok(a).map((x) => x.post_id)) };
 }
-const communities = async () => ok(await db.from("community_list").select("*").order("members", { ascending: false }).order("name"));
+const communities = async () => [...(commList ??= ok(await db.from("community_list").select("*").order("members", { ascending: false }).order("name")))];
 const joined = async () => (me ? ok(await db.from("memberships").select("community").eq("user_id", me.id)).map((x) => x.community) : []);
 
 /* ---------- Views ---------- */
@@ -62,15 +82,16 @@ function card(p, m, full = false) {
   const v = m.votes[p.id];
   const mine = me && (p.author === me.id || m.own.has(p.id));
   const body = p.body ? `<p class="${full ? "" : "clamp mute"}">${esc(p.body)}</p>` : "";
-  const inner = `<h2>${esc(p.title)}</h2>${body}${p.image_url ? `<img class="media" src="${esc(p.image_url)}" alt="" loading="lazy">` : ""}`;
+  const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url)}`;
+  known.set(p.id, { p, m });
   return `<article>
     <div class="row">${avatar(p.username)}<div><a href="#/c/${esc(p.community)}"><b>t/${esc(p.community)}</b></a>
       <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
     ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
     <div class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</div>
     <div class="actions">
-      <span class="pill vote"><button data-act="vote" data-id="${p.id}" data-v="1" class="${v === 1 ? "on" : ""}" aria-label="Upvote">▲</button>${p.score}<button data-act="vote" data-id="${p.id}" data-v="-1" class="${v === -1 ? "on" : ""}" aria-label="Downvote">▼</button></span>
-      <a class="pill" href="#/post/${p.id}">💬 ${p.comment_count}</a>
+      <span class="pill vote"><button data-act="vote" data-id="${p.id}" data-v="1" class="${v === 1 ? "on" : ""}" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button data-act="vote" data-id="${p.id}" data-v="-1" class="${v === -1 ? "on" : ""}" aria-label="Downvote">${icon("down")}</button></span>
+      <a class="pill" href="#/post/${p.id}" aria-label="Comments">${icon("comment")}${p.comment_count}</a>
       <button data-act="share" data-id="${p.id}">Share</button>
       <button data-act="save" data-id="${p.id}" class="${m.saved.has(p.id) ? "on" : ""}">${m.saved.has(p.id) ? "Saved" : "Save"}</button>
       ${full && me && !mine ? `<button data-act="report" data-id="${p.id}">Report</button>` : ""}
@@ -103,36 +124,47 @@ async function feed(name) {
   const tabs = ["Hot", "New", "Top", ...(me && !name ? ["Joined"] : [])];
   return `${head}<div class="tabs">${tabs.map((s) => `<button data-act="sort" data-v="${s}" class="${s === sort ? "on" : ""}">${s}</button>`).join("")}
     ${term ? `<button data-act="clearsearch">✕ ${esc(term)}</button>` : ""}</div>
+    <div id="outbox"></div>
     ${cards(posts, m, sort === "Joined" ? "Join a community to fill this feed." : "No posts yet. Be the first to say something.")}`;
 }
 
+const warning = (name, allowed, anon) => anon
+  ? "You are commenting anonymously. Other users won't see your name."
+  : allowed ? `The poster is anonymous, but you are not. This comment will show u/${name}. Tap Anonymous to hide it.`
+  : `The poster is anonymous, but you are not. Anonymous comments are off, so this comment will show u/${name}.`;
+
 async function postPage(id) {
-  const p = ok(await db.from("feed").select("*").eq("id", id).maybeSingle());
+  const [one, coms, ownRows, m] = await Promise.all([
+    db.from("feed").select("*").eq("id", id).maybeSingle(),
+    db.from("comments").select("*, profiles(username)").eq("post_id", id).order("created_at").limit(500),
+    me ? db.from("anon_comments").select("comment_id") : { data: [] },
+    marks([{ id }]),
+  ]);
+  const p = ok(one);
   if (!p) return '<div class="empty">This post is not available.</div>';
-  const list = ok(await db.from("comments").select("*, profiles(username)").eq("post_id", id).order("created_at").limit(500));
-  const own = new Set(me && list.length ? ok(await db.from("anon_comments").select("comment_id").in("comment_id", list.map((c) => c.id))).map((x) => x.comment_id) : []);
-  const m = await marks([p]);
+  const list = ok(coms), own = new Set(ok(ownRows).map((x) => x.comment_id));
   const thread = (parent) => list.filter((c) => c.parent_id === parent).map((c) => {
     const name = c.profiles?.username, mine = me && (c.author === me.id || own.has(c.id));
     return `<div class="thread"><div class="row">${avatar(name)}<div class="mute"><b>${who(name)}</b>${mine && !name ? " (you)" : ""} · ${ago(c.created_at)}</div></div>
-      <p>${esc(c.body)}</p>${c.image_url ? `<img class="media" src="${esc(c.image_url)}" alt="" loading="lazy">` : ""}
+      <p>${esc(c.body)}</p>${frame(c.image_url)}
       <button data-act="reply" data-id="${c.id}" data-name="${esc(name || "Anonymous")}">Reply</button>
       ${mine || me?.is_mod ? `<button data-act="uncomment" data-id="${c.id}">Delete</button>` : ""}
       ${thread(c.id)}</div>`;
   }).join("");
   const bar = me ? `<form id="comment" data-id="${p.id}">
-      <div class="row mute" id="replying" hidden><span class="grow"></span><button type="button" data-act="cancelreply">✕</button></div>
+      <div class="row mute" id="replying" hidden><span class="grow"></span><button type="button" data-act="cancelreply" aria-label="Cancel reply">${icon("close")}</button></div>
+      ${!p.author ? `<div class="warn" id="warn" role="status" data-allowed="${p.allow_anon ? 1 : ""}">${esc(warning(me.username, p.allow_anon, false))}</div>` : ""}
       <div id="preview"></div>
       <textarea name="body" rows="1" maxlength="2000" placeholder="Add a comment" aria-label="Add a comment"></textarea>
       <div class="row">
-        <label class="pill tool" aria-label="Add image">🖼️<input type="file" accept="image/*" hidden></label>
-        <button type="button" class="tool ${m.votes[p.id] === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Like this post">👍</button>
-        ${p.allow_anon ? '<button type="button" class="tool" data-act="toggle" aria-pressed="false">🕶️ Anonymous</button>' : ""}
-        <span class="grow"></span><button class="solid">Send ➤</button>
+        <label class="pill tool" aria-label="Add image">${icon("image")}<input type="file" accept="image/*" hidden></label>
+        <button type="button" class="tool like ${m.votes[p.id] === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Like this post">${icon("like")}</button>
+        ${p.allow_anon ? `<button type="button" class="tool" data-act="toggle" aria-pressed="false">${icon("mask")}Anonymous</button>` : ""}
+        <span class="grow"></span><button class="solid">${icon("send")}Send</button>
       </div></form>`
     : `<form id="comment"><a class="pill solid wide" href="#/login">Log in to comment</a></form>`;
-  return `<div class="tabs"><a class="pill" href="#/">← Back</a></div>${card(p, m, true)}
-    <div class="pad">${thread(null) || '<div class="empty">No comments yet. Start the conversation.</div>'}</div>${bar}`;
+  return `<div class="tabs"><a class="pill" href="#/">${icon("back")}Back</a></div><div id="content">${card(p, m, true)}
+    <div class="pad">${thread(null) || (outbox.some((o) => o.post === id) ? "" : '<div class="empty">No comments yet. Start the conversation.</div>')}<div id="outbox"></div></div></div>${bar}`;
 }
 
 async function composer() {
@@ -146,9 +178,9 @@ async function composer() {
       <textarea name="text" maxlength="5000" placeholder="What's happening?" aria-label="Post text"></textarea>
       <div id="preview"></div></div></div>
     <div class="row tools">
-      <label class="pill tool">🖼️ Photo<input type="file" accept="image/*" hidden></label>
-      <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">🕶️ Post anonymously</button>
-      <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">💬 Allow anonymous comments</button>
+      <label class="pill tool">${icon("image")}Photo<input type="file" accept="image/*" hidden></label>
+      <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">${icon("mask")}Post anonymously</button>
+      <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">${icon("comment")}Allow anonymous comments</button>
       <span class="grow"></span><span class="mute" id="count">0/5000</span>
     </div></form>`;
 }
@@ -177,7 +209,7 @@ async function profile() {
   const kept = savedIds.length ? ok(await db.from("feed").select("*").in("id", savedIds)) : [];
   const m = await marks([...named, ...hidden, ...kept]);
   return `<div class="banner"></div><div class="pad row">${avatar(me.username)}<div class="grow"><h1>u/${esc(me.username)}</h1>
-      <div class="mute">${named.reduce((n, p) => n + p.score, 0)} karma</div></div><button data-act="logout">Log out</button></div>
+      <div class="mute">${named.reduce((n, p) => n + p.score, 0)} Tally</div></div><button data-act="logout">Log out</button></div>
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
     ${hidden.length ? `<h2 class="pad">Your anonymous posts (only you see this list)</h2>${cards(hidden, m, "")}` : ""}
     <h2 class="pad">Saved</h2>${cards(kept, m, "Nothing saved yet.")}`;
@@ -185,7 +217,7 @@ async function profile() {
 
 async function communityList() {
   const [all, mineList] = await Promise.all([communities(), joined()]);
-  return `<div class="pad row"><h1 class="grow">Communities</h1><a class="pill solid" href="#/newcommunity">＋ Create</a></div>
+  return `<div class="pad row"><h1 class="grow">Communities</h1><a class="pill solid" href="#/newcommunity">${icon("plus")}Create</a></div>
     ${all.map((c) => `<div class="pad row">${avatar(c.name)}<a class="grow" href="#/c/${esc(c.name)}"><b>t/${esc(c.name)}</b>
       <div class="mute">${c.members} ${c.members == 1 ? "member" : "members"}${c.description ? " · " + esc(c.description) : ""}</div></a>
       <button data-act="join" data-name="${esc(c.name)}" class="${mineList.includes(c.name) ? "on" : "solid"}">${mineList.includes(c.name) ? "Joined" : "Join"}</button></div>`).join("")}`;
@@ -198,50 +230,126 @@ const newCommunity = () => `<form id="community" class="pad stack" novalidate><h
   <p class="formerror" role="alert"></p><button class="solid wide">Create community</button></form>`;
 
 /* ---------- Router ---------- */
-async function render(keepScroll = false) {
+const route = () => location.hash.startsWith("#/") ? location.hash.split("/") : [];
+const skeleton = (page, id) => {
+  const k = page === "post" && known.get(id);
+  return (k ? `<div class="tabs"><a class="pill" href="#/">${icon("back")}Back</a></div>${card(k.p, k.m, true)}` : "")
+    + '<div class="bone"></div>'.repeat(k ? 1 : 3);
+};
+
+// Put HTML on screen without wiping a comment that is being typed
+function paint(html, page) {
+  const form = $("#comment[data-id]"), next = document.createElement("template");
+  next.innerHTML = html;
+  const fresh = $("#content", next.content), freshForm = $("#comment[data-id]", next.content);
+  if (form && fresh && freshForm?.dataset.id === form.dataset.id) $("#content").innerHTML = fresh.innerHTML;
+  else { clearPhoto(); replyTo = null; app.innerHTML = html; }
+  document.body.classList.toggle("composing", page === "submit" && !!me);
+  document.body.classList.toggle("reading", page === "post" && !!$("#comment"));
+  drawOutbox();
+  place();
+  $("#account").textContent = me ? me.username : "Log in";
+  $("#account").href = me ? "#/profile" : "#/login";
+}
+
+async function render(refresh = false) {
   const mine = ++turn;
-  const [, page = "", arg = ""] = location.hash.startsWith("#/") ? location.hash.split("/") : [];
-  const y = scrollY;
+  const [, page = "", arg = ""] = route();
   const needsLogin = ["submit", "profile", "newcommunity"].includes(page) && !me;
+  const isForm = needsLogin || ["submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
+  const moved = shownRoute !== location.hash;
+  if (isForm && !moved && refresh) return;
+  const key = `${location.hash}|${sort}|${term}`;
+  if (!isForm && (moved || !refresh)) {
+    paint(cache.get(key) ?? skeleton(page, Number(arg)), page);
+    if (moved) scrollTo(0, 0);
+  }
+  shownRoute = location.hash;
   try {
+    if (!needsLogin && !["login", "signup", "forgot", "newpassword"].includes(page)) await dbReady;
     const html = await (needsLogin ? authPage("login")
       : page === "post" ? postPage(Number(arg)) : page === "c" ? feed(decodeURIComponent(arg))
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
     if (mine !== turn) return;
-    clearPhoto();
-    replyTo = null;
-    app.innerHTML = html;
-    document.body.classList.toggle("composing", page === "submit" && !!me);
-    document.body.classList.toggle("reading", page === "post" && !!$("#comment"));
-    scrollTo(0, keepScroll ? y : 0);
+    if (!isForm) cache.set(key, html);
+    if (!page && sort === "Hot" && !term) store.set("tatah_home", { user: me?.id ?? null, html });
+    paint(html, page);
+    if (isForm) scrollTo(0, 0);
   } catch (e) {
     if (mine !== turn) return;
     fail(e);
-    app.innerHTML = `<div class="empty">${esc(friendly(e))}<br><br><button data-act="retry">Try again</button></div>`;
+    if (!cache.has(key)) app.innerHTML = `<div class="empty">${esc(friendly(e))}<br><br><button data-act="retry">Try again</button></div>`;
   }
-  $("#account").textContent = me ? me.username : "Log in";
-  $("#account").href = me ? "#/profile" : "#/login";
 }
+const forget = () => { cache.clear(); commList = null; store.set("tatah_home", null); };
+
+// Change what is on screen and in saved pages at once
+function patch(change) {
+  change(app);
+  for (const [k, html] of cache) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    change(t.content);
+    cache.set(k, t.innerHTML);
+  }
+  store.set("tatah_home", null);
+}
+
+/* ---------- Sending in the background ---------- */
+function drawOutbox() {
+  const slot = $("#outbox");
+  if (!slot) return;
+  const [, page = "", arg = ""] = route();
+  const items = outbox.filter((o) => page === "post" ? o.post === Number(arg) : o.kind === "post" && (!page || (page === "c" && decodeURIComponent(arg) === o.community)));
+  slot.innerHTML = items.map((o) => `<div class="${o.kind === "post" ? "pad" : "thread"} sending">
+    <div class="row">${avatar(o.anon ? null : me?.username)}<div class="mute"><b>${who(o.anon ? null : me?.username)}</b> · ${o.error ? "Not sent" : "Sending…"}</div></div>
+    <p>${esc(o.text)}</p>${frame(o.url)}
+    ${o.error ? `<p class="formerror">${esc(o.error)}</p><button data-act="resend" data-id="${o.key}">Try again</button> <button data-act="discard" data-id="${o.key}">Discard</button>` : ""}</div>`).join("");
+}
+async function send(o) {
+  o.error = null;
+  drawOutbox();
+  try {
+    if (o.blob && !o.image) o.image = await upload(o.blob);
+    ok(await db.rpc(o.rpc, { ...o.args, p_image: o.image ?? null }));
+    outbox = outbox.filter((x) => x !== o);
+    cache.clear();
+    store.set("tatah_home", null);
+    if (["", "c", "post"].includes(route()[1] ?? "")) await render(true);
+    if (o.url) setTimeout(() => URL.revokeObjectURL(o.url), 30000);
+  } catch (e) {
+    o.error = friendly(e);
+    drawOutbox();
+    toast("Not sent. " + o.error, true);
+  }
+}
+function queue(item) {
+  const o = { ...item, key: Date.now(), blob: picked?.blob, url: picked?.url };
+  picked = null; // the photo now belongs to the outbox
+  if ($("#preview")) $("#preview").innerHTML = "";
+  outbox.unshift(o);
+  send(o);
+}
+addEventListener("beforeunload", (e) => { if (outbox.length) e.preventDefault(); });
 
 /* ---------- Photos ---------- */
 async function shrink(file) {
   const img = await createImageBitmap(file);
-  const k = Math.min(1, 1200 / Math.max(img.width, img.height));
+  const k = Math.min(1, 1080 / Math.max(img.width, img.height));
   const cv = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
   cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-  return new Promise((done, no) => cv.toBlob((b) => (b ? done(b) : no(new Error("Couldn't read that photo."))), "image/jpeg", 0.8));
+  return new Promise((done, no) => cv.toBlob((b) => (b ? done(b) : no(new Error("Couldn't read that photo."))), "image/jpeg", 0.75));
 }
 function clearPhoto() {
   if (picked) URL.revokeObjectURL(picked.url);
   picked = null;
   if ($("#preview")) $("#preview").innerHTML = "";
 }
-async function upload() {
-  if (!picked) return null;
+async function upload(blob) {
   const path = `p/${crypto.randomUUID()}.jpg`;
-  ok(await db.storage.from("images").upload(path, picked.blob, { contentType: "image/jpeg" }));
+  ok(await db.storage.from("images").upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" }));
   return db.storage.from("images").getPublicUrl(path).data.publicUrl;
 }
 const removeImages = async (urls) => {
@@ -256,7 +364,8 @@ document.addEventListener("change", async (e) => {
     const blob = await shrink(e.target.files[0]);
     clearPhoto();
     picked = { blob, url: URL.createObjectURL(blob) };
-    $("#preview").innerHTML = `<div class="preview"><img class="media" src="${picked.url}" alt="Your photo"><button type="button" data-act="nophoto" aria-label="Remove photo">✕</button></div>`;
+    $("#preview").innerHTML = `<div class="preview"><img class="media" src="${picked.url}" alt="Your photo"><button type="button" data-act="nophoto" aria-label="Remove photo">${icon("close")}</button></div>`;
+    place();
   } catch { toast("Couldn't read that photo. Try a JPG or PNG.", true); }
   e.target.value = "";
 });
@@ -274,27 +383,43 @@ document.addEventListener("input", (e) => {
   if (t.getAttribute("aria-invalid")) t.removeAttribute("aria-invalid");
 });
 
-// Keep the comment bar just above the phone keyboard
+// Keep the comment bar and its buttons just above the phone keyboard
 const vv = window.visualViewport;
-const fit = () => document.documentElement.style.setProperty("--kb", Math.max(0, innerHeight - vv.height - vv.offsetTop) + "px");
-vv?.addEventListener("resize", fit);
-vv?.addEventListener("scroll", fit);
+function place() {
+  const f = $("#comment");
+  if (!f || !vv) return;
+  document.body.classList.toggle("kb", !!document.activeElement?.matches("textarea"));
+  f.style.bottom = "auto";
+  f.style.top = Math.round(vv.offsetTop + vv.height - f.offsetHeight) + "px";
+}
+vv?.addEventListener("resize", place);
+vv?.addEventListener("scroll", place);
+addEventListener("scroll", place, { passive: true });
+for (const type of ["focusin", "focusout", "input"]) document.addEventListener(type, () => { requestAnimationFrame(place); setTimeout(place, 350); });
+// Tapping a button in the bar must not close the keyboard
+for (const type of ["pointerdown", "mousedown"]) document.addEventListener(type, (e) => {
+  if (e.target.closest("#comment button") && document.activeElement?.matches("#comment textarea")) e.preventDefault();
+});
 
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
+    if (!["closetoast", "toggle", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "retry") return render();
     if (act === "back") return history.length > 1 ? history.back() : (location.hash = "#/");
-    if (act === "sort") { sort = v; return render(true); }
+    if (act === "sort") { sort = v; return render(); }
     if (act === "clearsearch") { term = ""; $("#search input").value = ""; return render(); }
     if (act === "nophoto") return clearPhoto();
     if (act === "toggle") {
       const on = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", on);
-      return b.classList.toggle("on", on);
+      b.classList.toggle("on", on);
+      const w = $("#warn");
+      if (w && b.closest("#comment")) w.textContent = warning(me.username, !!w.dataset.allowed, on);
+      return place();
     }
     if (act === "showpass") {
       const p = $("#auth [name=password]"), show = p.type === "password";
@@ -307,7 +432,14 @@ document.addEventListener("click", async (e) => {
       await navigator.clipboard.writeText(url);
       return toast("Link copied.");
     }
-    if (act === "logout") { ok(await db.auth.signOut()); me = null; location.hash = "#/"; return render(); }
+    if (act === "logout") { ok(await db.auth.signOut()); me = null; outbox = []; forget(); store.set("tatah_me", null); location.hash = "#/"; return; }
+    if (act === "resend") return send(outbox.find((o) => o.key === id));
+    if (act === "discard") {
+      const o = outbox.find((x) => x.key === id);
+      outbox = outbox.filter((x) => x !== o);
+      drawOutbox();
+      return await removeImages([o.image]);
+    }
     if (!me) { location.hash = "#/login"; return; }
     if (act === "reply") {
       replyTo = id;
@@ -320,24 +452,36 @@ document.addEventListener("click", async (e) => {
     if (act === "join") {
       if (b.classList.contains("on")) ok(await db.from("memberships").delete().match({ community: name, user_id: me.id }));
       else ok(await db.from("memberships").insert({ community: name, user_id: me.id }));
+      forget();
       return render(true);
     }
     if (act === "vote") {
-      const on = b.classList.contains("on");
-      if (on) ok(await db.from("votes").delete().match(key));
-      else ok(await db.from("votes").upsert({ ...key, value: Number(v) }));
-      // Update in place so a half-written comment is not lost
-      const p = ok(await db.from("feed").select("score").eq("id", id).single());
-      document.querySelectorAll(`[data-act=vote][data-id="${id}"]`).forEach((x) => x.classList.toggle("on", !on && x.dataset.v === v));
-      document.querySelectorAll(".vote").forEach((s) => { if (s.firstElementChild.dataset.id == id) s.childNodes[1].textContent = p.score; });
+      // Show the change at once, then save it
+      const up = $(`[data-act=vote][data-id="${id}"][data-v="1"]`), down = $(`[data-act=vote][data-id="${id}"][data-v="-1"]`);
+      const before = up?.classList.contains("on") ? 1 : down?.classList.contains("on") ? -1 : 0;
+      const after = before === Number(v) ? 0 : Number(v);
+      const show = (from, to) => patch((root) => {
+        root.querySelectorAll(`[data-act=vote][data-id="${id}"]`).forEach((x) => x.classList.toggle("on", Number(x.dataset.v) === to));
+        root.querySelectorAll(".vote").forEach((s) => { if (Number(s.firstElementChild.dataset.id) === id) { const n = s.querySelector(".score"); n.textContent = Number(n.textContent) + to - from; } });
+      });
+      show(before, after);
+      voteChain = voteChain.then(async () => {
+        try {
+          if (!after) ok(await db.from("votes").delete().match(key));
+          else ok(await db.from("votes").upsert({ ...key, value: after }));
+        } catch (err) { show(after, before); fail(err); }
+      });
       return;
     }
     if (act === "save") {
       const on = b.classList.contains("on");
-      if (on) ok(await db.from("saves").delete().match(key));
-      else ok(await db.from("saves").insert(key));
-      b.classList.toggle("on", !on);
-      return (b.textContent = on ? "Save" : "Saved");
+      const show = (saved) => patch((root) => root.querySelectorAll(`[data-act=save][data-id="${id}"]`).forEach((x) => { x.classList.toggle("on", saved); x.textContent = saved ? "Saved" : "Save"; }));
+      show(!on);
+      try {
+        if (on) ok(await db.from("saves").delete().match(key));
+        else ok(await db.from("saves").insert(key));
+      } catch (err) { show(on); throw err; }
+      return;
     }
     if (act === "report") {
       const { error } = await db.from("reports").insert(key);
@@ -351,12 +495,15 @@ document.addEventListener("click", async (e) => {
       await removeImages([p.image_url, ...c.map((x) => x.image_url)]).catch(console.error);
       ok(await db.from("posts").delete().eq("id", id));
       toast("Post deleted.");
+      forget();
+      known.delete(id);
       location.hash = "#/";
       return;
     }
     if (act === "uncomment") {
       if (!confirm("Delete this comment and its replies?")) return;
       ok(await db.from("comments").delete().eq("id", id));
+      cache.clear();
       return render(true);
     }
   } catch (err) { fail(err); }
@@ -389,6 +536,7 @@ async function authSubmit(form, f) {
     }
   }
   if (mode === "login") ok(await db.auth.signInWithPassword({ email, password }));
+  forget();
   await loadMe();
   location.hash = "#/";
 }
@@ -396,6 +544,33 @@ async function authSubmit(form, f) {
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target, f = new FormData(form);
+  if (form.id === "new" || form.id === "comment") {
+    await dbReady;
+    const pressed = (el) => el?.getAttribute("aria-pressed") === "true";
+    if (form.id === "new") {
+      const text = f.get("text").trim();
+      if (!text) return toast("Write something first.", true);
+      // The first line becomes the headline
+      let title = text.split("\n")[0];
+      if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
+      const community = f.get("community"), anon = pressed($("[data-name=anon]", form));
+      queue({ kind: "post", community, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)) } });
+      sort = "New"; term = "";
+      location.replace("#/");
+    } else {
+      const body = f.get("body").trim();
+      if (!body && !picked) return toast("Write a comment or add a photo.", true);
+      const post = Number(form.dataset.id), anon = pressed($("[data-act=toggle]", form));
+      queue({ kind: "comment", post, anon, text: body, rpc: "create_comment", args: { p_post: post, p_parent: replyTo, p_body: body, p_anon: anon } });
+      replyTo = null;
+      $("#replying").hidden = true;
+      $("textarea", form).value = "";
+      $("textarea", form).style.height = "auto";
+      place();
+      $("#outbox")?.lastElementChild?.scrollIntoView({ block: "center" });
+    }
+    return;
+  }
   if (form.id === "search") {
     term = f.get("q").trim();
     document.activeElement.blur();
@@ -408,37 +583,14 @@ document.addEventListener("submit", async (e) => {
   if (button) { button.disabled = true; button.textContent = "Please wait…"; }
   const errorLine = $(".formerror", form);
   if (errorLine) errorLine.textContent = "";
-  const pressed = (name) => $(`[data-name=${name}]`, form)?.getAttribute("aria-pressed") === "true";
   try {
     if (form.id === "auth") await authSubmit(form, f);
-    if (form.id === "new") {
-      const text = f.get("text").trim();
-      if (!text) throw new Error("Write something first.");
-      // The first line becomes the headline
-      let title = text.split("\n")[0];
-      if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
-      const image = await upload();
-      let id;
-      try {
-        id = ok(await db.rpc("create_post", { p_community: f.get("community"), p_title: title, p_body: text.slice(title.length).trim(), p_image: image, p_anon: pressed("anon"), p_allow_anon: pressed("allow") }));
-      } catch (err) { await removeImages([image]); throw err; }
-      location.replace("#/post/" + id);
-    }
-    if (form.id === "comment") {
-      const body = f.get("body").trim();
-      if (!body && !picked) throw new Error("Write a comment or add a photo.");
-      const image = await upload();
-      try {
-        ok(await db.rpc("create_comment", { p_post: Number(form.dataset.id), p_parent: replyTo, p_body: body, p_image: image, p_anon: $("[data-act=toggle]", form)?.getAttribute("aria-pressed") === "true" }));
-      } catch (err) { await removeImages([image]); throw err; }
-      document.activeElement.blur();
-      await render(true);
-    }
     if (form.id === "community") {
       const name = f.get("name").trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) throw new Error("Name needs 3-20 letters, numbers or _ (no spaces).");
       ok(await db.from("communities").insert({ name, created_by: me.id, description: f.get("description").trim(), rules: f.get("rules").trim() }));
       ok(await db.from("memberships").insert({ community: name, user_id: me.id }));
+      forget();
       location.hash = "#/c/" + name;
     }
   } catch (err) {
@@ -451,7 +603,11 @@ document.addEventListener("submit", async (e) => {
 
 async function loadMe() {
   const { data } = await db.auth.getSession();
-  me = data.session ? ok(await db.from("profiles").select("*").eq("id", data.session.user.id).maybeSingle()) : null;
+  if (!data.session) { me = null; return store.set("tatah_me", null); }
+  const id = data.session.user.id;
+  const fetchMe = async () => { me = ok(await db.from("profiles").select("*").eq("id", id).maybeSingle()); store.set("tatah_me", me); };
+  if (me?.id === id) fetchMe().catch(console.error); // use the saved name now, check it quietly
+  else await fetchMe();
 }
 
 addEventListener("hashchange", (e) => {
@@ -460,16 +616,23 @@ addEventListener("hashchange", (e) => {
   render();
 });
 
+// Show the last home page at once while the connection starts
+me = store.get("tatah_me");
+const saved = store.get("tatah_home");
+if (saved && saved.user === (me?.id ?? null)) cache.set("|Hot|", saved.html).set("#/|Hot|", saved.html);
+if (["", "#/"].includes(location.hash) && saved) paint(cache.get(`${location.hash}|Hot|`) ?? app.innerHTML, "");
+
 try {
-  const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
   const linkError = new URLSearchParams(location.hash.slice(1)).get("error_description");
+  const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
   db = createClient(SUPABASE_URL, SUPABASE_KEY);
   // Fires when someone opens a password reset link
   db.auth.onAuthStateChange((event) => { if (event === "PASSWORD_RECOVERY") setTimeout(() => (location.hash = "#/newpassword")); });
   await loadMe();
+  ready();
   if (linkError) toast("That email link has expired. Request a new one.", true);
   await render();
 } catch (e) {
   fail(e);
-  app.innerHTML = `<div class="empty">${esc(friendly(e))}<br><br><button onclick="location.reload()">Reload</button></div>`;
+  if (!$("article")) app.innerHTML = `<div class="empty">${esc(friendly(e))}<br><br><button onclick="location.reload()">Reload</button></div>`;
 }
