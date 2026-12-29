@@ -7,7 +7,7 @@ let picked = null; // photo waiting to be sent: { blob, url }
 const cache = new Map();   // pages already seen, so they open instantly
 const known = new Map();   // posts already loaded
 let outbox = [];           // posts and comments still being sent
-let commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
+let utab = "Posts", navigated = false, commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
 const dbReady = new Promise((done) => (ready = done));
 const store = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -23,7 +23,7 @@ const paths = {
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
-const frame = (url) => url ? `<div class="frame"><img class="back" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"><img class="front" src="${esc(url)}" alt="Attached photo" loading="lazy" decoding="async"></div>` : "";
+const frame = (url) => url ? `<div class="photo"><img src="${esc(url)}" alt="Attached photo" loading="lazy" decoding="async"></div>` : "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ok = ({ data, error }) => { if (error) throw error; return data; };
@@ -60,7 +60,7 @@ function toast(text, bad = false) {
 const fail = (e) => { console.error(e); toast(friendly(e), true); };
 
 const avatar = (name) => name ? `<span class="avatar">${esc(name[0].toUpperCase())}</span>` : '<span class="avatar anon">?</span>';
-const who = (name) => (name ? "u/" + esc(name) : "Anonymous");
+const who = (name) => (name ? `<a href="#/u/${esc(name)}">u/${esc(name)}</a>` : "Anonymous");
 
 /* ---------- Data helpers ---------- */
 async function marks(posts) {
@@ -91,7 +91,7 @@ function card(p, m, full = false) {
     <div class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</div>
     <div class="actions">
       <span class="pill vote"><button data-act="vote" data-id="${p.id}" data-v="1" class="${v === 1 ? "on" : ""}" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button data-act="vote" data-id="${p.id}" data-v="-1" class="${v === -1 ? "on" : ""}" aria-label="Downvote">${icon("down")}</button></span>
-      <a class="pill" href="#/post/${p.id}" aria-label="Comments">${icon("comment")}${p.comment_count}</a>
+      ${full ? `<button data-act="close" class="on" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="pill" href="#/post/${p.id}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
       <button data-act="share" data-id="${p.id}">Share</button>
       <button data-act="save" data-id="${p.id}" class="${m.saved.has(p.id) ? "on" : ""}">${m.saved.has(p.id) ? "Saved" : "Save"}</button>
       ${full && me && !mine ? `<button data-act="report" data-id="${p.id}">Report</button>` : ""}
@@ -104,7 +104,7 @@ async function feed(name) {
   let info = null, mineList = [];
   if (name) {
     info = ok(await db.from("community_list").select("*").eq("name", name).maybeSingle());
-    if (!info) return '<div class="empty">That community does not exist.</div>';
+    if (!info) return '<div class="empty">That community does not exist, or it is invite only.</div>';
     mineList = await joined();
   }
   let q = db.from("feed").select("*");
@@ -117,8 +117,9 @@ async function feed(name) {
   const m = await marks(posts);
   const isIn = mineList.includes(name);
   const head = info ? `<div class="banner"></div><div class="pad">
-      <div class="row"><div class="grow"><h1>t/${esc(info.name)}</h1><div class="mute">${info.members} ${info.members == 1 ? "member" : "members"}</div></div>
-      <button data-act="join" data-name="${esc(info.name)}" class="${isIn ? "on" : "solid"}">${isIn ? "Joined" : "Join"}</button></div>
+      <div class="row"><div class="grow"><h1>t/${esc(info.name)}</h1><div class="mute">${info.members} ${info.members == 1 ? "member" : "members"}${info.private ? " · Invite only" : ""}</div></div>
+      <button data-act="join" data-name="${esc(info.name)}" class="${isIn ? "on" : "solid"}" data-private="${info.private ? 1 : ""}">${isIn ? "Joined" : "Join"}</button></div>
+      ${info.private && me && info.created_by === me.id ? `<p class="row"><button class="solid" data-act="invite" data-name="${esc(info.name)}">Invite people</button><button data-act="resetinvite" data-name="${esc(info.name)}">Reset link</button></p>` : ""}
       ${info.description ? `<p>${esc(info.description)}</p>` : ""}
       ${info.rules ? `<details><summary>Community rules</summary><p>${esc(info.rules)}</p></details>` : ""}</div>` : "";
   const tabs = ["Hot", "New", "Top", ...(me && !name ? ["Joined"] : [])];
@@ -163,7 +164,7 @@ async function postPage(id) {
         <span class="grow"></span><button class="solid">${icon("send")}Send</button>
       </div></form>`
     : `<form id="comment"><a class="pill solid wide" href="#/login">Log in to comment</a></form>`;
-  return `<div class="tabs"><a class="pill" href="#/">${icon("back")}Back</a></div><div id="content">${card(p, m, true)}
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div><div id="content">${card(p, m, true)}
     <div class="pad">${thread(null) || (outbox.some((o) => o.post === id) ? "" : '<div class="empty">No comments yet. Start the conversation.</div>')}<div id="outbox"></div></div></div>${bar}`;
 }
 
@@ -179,9 +180,9 @@ async function composer() {
       <div id="preview"></div></div></div>
     <div class="row tools">
       <label class="pill tool">${icon("image")}Photo<input type="file" accept="image/*" hidden></label>
-      <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">${icon("mask")}Post anonymously</button>
-      <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">${icon("comment")}Allow anonymous comments</button>
-      <span class="grow"></span><span class="mute" id="count">0/5000</span>
+      <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">${icon("mask")}Anonymous</button>
+      <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">${icon("comment")}Anon replies</button>
+      <span class="grow"></span><span class="mute" id="count"></span>
     </div></form>`;
 }
 
@@ -207,33 +208,64 @@ async function profile() {
   const hidden = anonIds.length ? ok(await db.from("feed").select("*").in("id", anonIds)) : [];
   const savedIds = ok(await db.from("saves").select("post_id").eq("user_id", me.id)).map((x) => x.post_id);
   const kept = savedIds.length ? ok(await db.from("feed").select("*").in("id", savedIds)) : [];
+  const mine = ok(await db.from("profiles").select("bio").eq("id", me.id).single());
   const m = await marks([...named, ...hidden, ...kept]);
   return `<div class="banner"></div><div class="pad row">${avatar(me.username)}<div class="grow"><h1>u/${esc(me.username)}</h1>
       <div class="mute">${named.reduce((n, p) => n + p.score, 0)} Tally</div></div><button data-act="logout">Log out</button></div>
+    <form id="bio" class="pad stack"><textarea name="bio" rows="2" maxlength="200" placeholder="Add a short bio" aria-label="Bio">${esc(mine.bio)}</textarea>
+      <div class="row"><button class="solid">Save bio</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></form>
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
     ${hidden.length ? `<h2 class="pad">Your anonymous posts (only you see this list)</h2>${cards(hidden, m, "")}` : ""}
     <h2 class="pad">Saved</h2>${cards(kept, m, "Nothing saved yet.")}`;
+}
+
+// What everyone else sees. Anonymous posts and comments never appear here.
+async function userPage(name) {
+  const u = ok(await db.from("profiles").select("id,username,bio,created_at").ilike("username", like(name)).maybeSingle());
+  if (!u) return '<div class="empty">That user does not exist.</div>';
+  const [p, c] = await Promise.all([
+    db.from("feed").select("*").eq("author", u.id).order("created_at", { ascending: false }).limit(50),
+    db.from("comments").select("id,post_id,body,image_url,created_at,posts(title)").eq("author", u.id).order("created_at", { ascending: false }).limit(50),
+  ]);
+  const posts = ok(p), comments = ok(c), m = await marks(posts);
+  const list = utab === "Posts" ? cards(posts, m, "No posts yet.")
+    : comments.map((x) => `<a href="#/post/${x.post_id}"><div class="pad"><div class="mute">On: ${esc(x.posts?.title)} · ${ago(x.created_at)}</div><p>${esc(x.body)}</p>${frame(x.image_url)}</div></a>`).join("") || '<div class="empty">No comments yet.</div>';
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div><div class="banner"></div>
+    <div class="pad"><div class="row">${avatar(u.username)}<div><h1>u/${esc(u.username)}</h1>
+      <div class="mute">${posts.reduce((n, x) => n + x.score, 0)} Tally · joined ${new Date(u.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}</div></div></div>
+      ${u.bio ? `<p>${esc(u.bio)}</p>` : ""}</div>
+    <div class="tabs">${["Posts", "Comments"].map((t) => `<button data-act="utab" data-v="${t}" class="${t === utab ? "on" : ""}">${t}</button>`).join("")}</div>${list}`;
+}
+
+async function invitePage(code) {
+  const room = ok(await db.rpc("invite_info", { p_code: code }))?.[0];
+  if (!room) return '<div class="empty">This invite link is no longer valid.</div>';
+  if (!me) store.set("tatah_invite", code);
+  return `<div class="banner"></div><div class="pad stack"><div class="mute">You're invited to join</div><h1>t/${esc(room.name)}</h1>
+    <p>${esc(room.description)}</p><div class="mute">${room.members} ${room.members == 1 ? "member" : "members"} · Invite only</div>
+    ${me ? `<button class="solid wide" data-act="accept" data-name="${esc(code)}">Join community</button>` : '<a class="pill solid wide" href="#/login">Log in or sign up to join</a>'}</div>`;
 }
 
 async function communityList() {
   const [all, mineList] = await Promise.all([communities(), joined()]);
   return `<div class="pad row"><h1 class="grow">Communities</h1><a class="pill solid" href="#/newcommunity">${icon("plus")}Create</a></div>
     ${all.map((c) => `<div class="pad row">${avatar(c.name)}<a class="grow" href="#/c/${esc(c.name)}"><b>t/${esc(c.name)}</b>
-      <div class="mute">${c.members} ${c.members == 1 ? "member" : "members"}${c.description ? " · " + esc(c.description) : ""}</div></a>
-      <button data-act="join" data-name="${esc(c.name)}" class="${mineList.includes(c.name) ? "on" : "solid"}">${mineList.includes(c.name) ? "Joined" : "Join"}</button></div>`).join("")}`;
+      <div class="mute">${c.members} ${c.members == 1 ? "member" : "members"}${c.private ? " · Invite only" : ""}${c.description ? " · " + esc(c.description) : ""}</div></a>
+      <button data-act="join" data-name="${esc(c.name)}" class="${mineList.includes(c.name) ? "on" : "solid"}" data-private="${c.private ? 1 : ""}">${mineList.includes(c.name) ? "Joined" : "Join"}</button></div>`).join("")}`;
 }
 
 const newCommunity = () => `<form id="community" class="pad stack" novalidate><h1>Create a community</h1>
   <input name="name" maxlength="20" placeholder="Name, no spaces (e.g. NaijaFootball)" aria-label="Name">
   <textarea name="description" rows="3" maxlength="300" placeholder="What is it about?" aria-label="Description"></textarea>
   <textarea name="rules" rows="4" maxlength="1000" placeholder="Rules (optional)" aria-label="Rules"></textarea>
+  <label class="row"><input type="checkbox" name="private" class="check"><span><b>Invite only</b><br><span class="mute">Only people with your invite link can join or see posts.</span></span></label>
   <p class="formerror" role="alert"></p><button class="solid wide">Create community</button></form>`;
 
 /* ---------- Router ---------- */
 const route = () => location.hash.startsWith("#/") ? location.hash.split("/") : [];
 const skeleton = (page, id) => {
   const k = page === "post" && known.get(id);
-  return (k ? `<div class="tabs"><a class="pill" href="#/">${icon("back")}Back</a></div>${card(k.p, k.m, true)}` : "")
+  return (k ? `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div>${card(k.p, k.m, true)}` : "")
     + '<div class="bone"></div>'.repeat(k ? 1 : 3);
 };
 
@@ -259,7 +291,7 @@ async function render(refresh = false) {
   const isForm = needsLogin || ["submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
   const moved = shownRoute !== location.hash;
   if (isForm && !moved && refresh) return;
-  const key = `${location.hash}|${sort}|${term}`;
+  const key = `${location.hash}|${sort}|${term}|${utab}`;
   if (!isForm && (moved || !refresh)) {
     paint(cache.get(key) ?? skeleton(page, Number(arg)), page);
     if (moved) scrollTo(0, 0);
@@ -269,6 +301,7 @@ async function render(refresh = false) {
     if (!needsLogin && !["login", "signup", "forgot", "newpassword"].includes(page)) await dbReady;
     const html = await (needsLogin ? authPage("login")
       : page === "post" ? postPage(Number(arg)) : page === "c" ? feed(decodeURIComponent(arg))
+      : page === "u" ? userPage(decodeURIComponent(arg)) : page === "invite" ? invitePage(arg)
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
@@ -357,6 +390,13 @@ const removeImages = async (urls) => {
   if (paths.length) await db.storage.from("images").remove(paths);
 };
 
+/* ---------- Sharing ---------- */
+async function shareLink(url, title, text) {
+  if (navigator.share) return navigator.share({ title, text, url }).catch((e) => { if (e.name !== "AbortError") fail(e); });
+  await navigator.clipboard.writeText(`${text}\n${url}`);
+  toast("Link copied.");
+}
+
 /* ---------- Events ---------- */
 document.addEventListener("change", async (e) => {
   if (e.target.type !== "file" || !e.target.files[0]) return;
@@ -377,7 +417,7 @@ document.addEventListener("input", (e) => {
     t.style.height = t.scrollHeight + "px";
   }
   if (t.name === "text") {
-    $("#count").textContent = `${t.value.length}/5000`;
+    $("#count").textContent = t.value.length > 4500 ? `${5000 - t.value.length} left` : "";
     $("#postbtn").disabled = !t.value.trim();
   }
   if (t.getAttribute("aria-invalid")) t.removeAttribute("aria-invalid");
@@ -386,8 +426,15 @@ document.addEventListener("input", (e) => {
 // Keep the comment bar and its buttons just above the phone keyboard
 const vv = window.visualViewport;
 function place() {
+  if (!vv) return;
+  const c = $("#new");
+  if (c) { // the whole composer fits the space the keyboard leaves
+    c.style.top = Math.round(vv.offsetTop) + "px";
+    c.style.height = Math.round(vv.height) + "px";
+    document.body.classList.toggle("kb", !!document.activeElement?.matches("textarea"));
+  }
   const f = $("#comment");
-  if (!f || !vv) return;
+  if (!f) return;
   document.body.classList.toggle("kb", !!document.activeElement?.matches("textarea"));
   f.style.bottom = "auto";
   f.style.top = Math.round(vv.offsetTop + vv.height - f.offsetHeight) + "px";
@@ -398,7 +445,7 @@ addEventListener("scroll", place, { passive: true });
 for (const type of ["focusin", "focusout", "input"]) document.addEventListener(type, () => { requestAnimationFrame(place); setTimeout(place, 350); });
 // Tapping a button in the bar must not close the keyboard
 for (const type of ["pointerdown", "mousedown"]) document.addEventListener(type, (e) => {
-  if (e.target.closest("#comment button") && document.activeElement?.matches("#comment textarea")) e.preventDefault();
+  if (e.target.closest("#comment button, #new .tools button") && document.activeElement?.matches("textarea")) e.preventDefault();
 });
 
 document.addEventListener("click", async (e) => {
@@ -427,11 +474,12 @@ document.addEventListener("click", async (e) => {
       return (b.textContent = show ? "Hide password" : "Show password");
     }
     if (act === "share") {
-      const url = `${location.origin}${location.pathname}#/post/${id}`;
-      if (navigator.share) return await navigator.share({ url }).catch(() => {});
-      await navigator.clipboard.writeText(url);
-      return toast("Link copied.");
+      const p = known.get(id)?.p;
+      const snippet = p ? [p.title, p.body].filter(Boolean).join("\n").slice(0, 200) : "A post on Tatah";
+      return await shareLink(`${location.origin}/p/${id}`, p?.title ?? "Tatah", snippet);
     }
+    if (act === "close") return navigated ? history.back() : (location.hash = "#/");
+    if (act === "utab") { utab = v; return render(); }
     if (act === "logout") { ok(await db.auth.signOut()); me = null; outbox = []; forget(); store.set("tatah_me", null); location.hash = "#/"; return; }
     if (act === "resend") return send(outbox.find((o) => o.key === id));
     if (act === "discard") {
@@ -449,7 +497,23 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "cancelreply") { replyTo = null; return ($("#replying").hidden = true); }
     const key = { post_id: id, user_id: me.id };
+    if (act === "accept") {
+      const room = ok(await db.rpc("join_by_invite", { p_code: name }));
+      store.set("tatah_invite", null);
+      forget();
+      return (location.hash = "#/c/" + room);
+    }
+    if (act === "invite") {
+      const { code } = ok(await db.from("community_invites").select("code").eq("community", name).single());
+      return await shareLink(`${location.origin}/i/${code}`, "Join t/" + name, `Join my community t/${name} on Tatah`);
+    }
+    if (act === "resetinvite") {
+      if (!confirm("The old invite link will stop working. Continue?")) return;
+      ok(await db.rpc("reset_invite", { p_community: name }));
+      return toast("New invite link ready. Tap Invite people to share it.");
+    }
     if (act === "join") {
+      if (b.classList.contains("on") && b.dataset.private && !confirm("Leave this invite-only community? You will need an invite to return.")) return;
       if (b.classList.contains("on")) ok(await db.from("memberships").delete().match({ community: name, user_id: me.id }));
       else ok(await db.from("memberships").insert({ community: name, user_id: me.id }));
       forget();
@@ -538,7 +602,8 @@ async function authSubmit(form, f) {
   if (mode === "login") ok(await db.auth.signInWithPassword({ email, password }));
   forget();
   await loadMe();
-  location.hash = "#/";
+  const invite = store.get("tatah_invite");
+  location.hash = invite ? "#/invite/" + invite : "#/";
 }
 
 document.addEventListener("submit", async (e) => {
@@ -571,6 +636,14 @@ document.addEventListener("submit", async (e) => {
     }
     return;
   }
+  if (form.id === "bio") {
+    try {
+      ok(await db.from("profiles").update({ bio: f.get("bio").trim() }).eq("id", me.id));
+      cache.clear();
+      toast("Bio saved.");
+    } catch (err) { fail(err); }
+    return;
+  }
   if (form.id === "search") {
     term = f.get("q").trim();
     document.activeElement.blur();
@@ -588,7 +661,7 @@ document.addEventListener("submit", async (e) => {
     if (form.id === "community") {
       const name = f.get("name").trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) throw new Error("Name needs 3-20 letters, numbers or _ (no spaces).");
-      ok(await db.from("communities").insert({ name, created_by: me.id, description: f.get("description").trim(), rules: f.get("rules").trim() }));
+      ok(await db.from("communities").insert({ name, created_by: me.id, description: f.get("description").trim(), rules: f.get("rules").trim(), private: f.get("private") === "on" }));
       ok(await db.from("memberships").insert({ community: name, user_id: me.id }));
       forget();
       location.hash = "#/c/" + name;
@@ -611,6 +684,8 @@ async function loadMe() {
 }
 
 addEventListener("hashchange", (e) => {
+  navigated = true;
+  if (!location.hash.startsWith("#/u/")) utab = "Posts";
   const c = e.oldURL.split("#/c/")[1];
   if (location.hash === "#/submit") sessionStorage.setItem("from", c ? decodeURIComponent(c) : "");
   render();
@@ -619,8 +694,8 @@ addEventListener("hashchange", (e) => {
 // Show the last home page at once while the connection starts
 me = store.get("tatah_me");
 const saved = store.get("tatah_home");
-if (saved && saved.user === (me?.id ?? null)) cache.set("|Hot|", saved.html).set("#/|Hot|", saved.html);
-if (["", "#/"].includes(location.hash) && saved) paint(cache.get(`${location.hash}|Hot|`) ?? app.innerHTML, "");
+if (saved && saved.user === (me?.id ?? null)) cache.set("|Hot||Posts", saved.html).set("#/|Hot||Posts", saved.html);
+if (["", "#/"].includes(location.hash) && saved) paint(cache.get(`${location.hash}|Hot||Posts`) ?? app.innerHTML, "");
 
 try {
   const linkError = new URLSearchParams(location.hash.slice(1)).get("error_description");
