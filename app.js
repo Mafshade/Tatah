@@ -7,7 +7,8 @@ let picked = null; // photo waiting to be sent: { blob, url }
 const cache = new Map();   // pages already seen, so they open instantly
 const known = new Map();   // posts already loaded
 let outbox = [];           // posts and comments still being sent
-let utab = "Posts", navigated = false, commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
+const positions = new Map();
+let painted = "", utab = "Posts", navigated = false, commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
 const dbReady = new Promise((done) => (ready = done));
 const store = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -27,7 +28,15 @@ const paths = {
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
-const frame = (url) => url ? `<div class="photo"><img src="${esc(url)}" alt="Attached photo" loading="lazy" decoding="async"></div>` : "";
+const shapes = new Map(); // remembered photo shapes, so the page doesn't jump while they load
+document.addEventListener("load", (e) => { const i = e.target; if (i.tagName === "IMG" && i.naturalWidth) shapes.set(i.getAttribute("src"), `${i.naturalWidth}/${i.naturalHeight}`); }, true);
+const frame = (url) => url ? `<div class="photo"><img src="${esc(url)}" alt="Attached photo" ${shapes.has(url) ? `style="aspect-ratio:${shapes.get(url)}"` : ""} decoding="async"></div>` : "";
+// Swap in new content but reuse photos already on screen (no flashing)
+function swap(box, content) {
+  const old = new Map([...box.querySelectorAll(".photo img")].map((i) => [i.getAttribute("src"), i]));
+  content.querySelectorAll(".photo img").forEach((i) => { const kept = old.get(i.getAttribute("src")); if (kept) { old.delete(i.getAttribute("src")); i.replaceWith(kept); } });
+  box.replaceChildren(...content.childNodes);
+}
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ok = ({ data, error }) => { if (error) throw error; return data; };
@@ -98,11 +107,10 @@ function card(p, m, full = false) {
       <button class="act like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like">${icon("heart")}<span class="n">${p.like_count || 0}</span></button>
       <span class="vote"><button class="act ${v === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button class="act ${v === -1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="-1" aria-label="Downvote">${icon("down")}</button></span>
       ${full ? `<button class="act" data-act="close" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="act" href="#/post/${p.id}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
-      <button class="act" data-act="share" data-id="${p.id}" aria-label="Share">${icon("share")}<span class="n">${p.share_count || 0}</span></button>
-      <span class="grow"></span>
-      <button class="act save ${m.saved.has(p.id) ? "on" : ""}" data-act="save" data-id="${p.id}" aria-label="Save">${icon("bookmark")}</button>
-      ${full && me && !mine ? `<button class="act" data-act="report" data-id="${p.id}" aria-label="Report">${icon("flag")}</button>` : ""}
-      ${full && (mine || me?.is_mod) ? `<button class="act" data-act="delete" data-id="${p.id}" aria-label="Delete">${icon("trash")}</button>` : ""}
+      <button class="act" data-act="share" data-id="${p.id}">${icon("share")}Share <span class="n">${p.share_count || 0}</span></button>
+      <button class="act save ${m.saved.has(p.id) ? "on" : ""}" data-act="save" data-id="${p.id}">${icon("bookmark")}<span class="label">${m.saved.has(p.id) ? "Saved" : "Save"}</span></button>
+      ${full && me && !mine ? `<button class="act" data-act="report" data-id="${p.id}">${icon("flag")}Report</button>` : ""}
+      ${full && (mine || me?.is_mod) ? `<button class="act" data-act="delete" data-id="${p.id}">${icon("trash")}Delete</button>` : ""}
     </div></article>`;
 }
 const cards = (posts, m, none) => posts.map((p) => card(p, m)).join("") || `<div class="empty">${none}</div>`;
@@ -282,8 +290,9 @@ function paint(html, page) {
   const form = $("#comment[data-id]"), next = document.createElement("template");
   next.innerHTML = html;
   const fresh = $("#content", next.content), freshForm = $("#comment[data-id]", next.content);
-  if (form && fresh && freshForm?.dataset.id === form.dataset.id) $("#content").innerHTML = fresh.innerHTML;
-  else { clearPhoto(); replyTo = null; app.innerHTML = html; }
+  if (form && fresh && freshForm?.dataset.id === form.dataset.id) { if (html !== painted) swap($("#content"), fresh); }
+  else if (html !== painted || !app.firstElementChild || app.querySelector(".bone")) { clearPhoto(); replyTo = null; swap(app, next.content); }
+  painted = html;
   document.body.classList.toggle("composing", page === "submit" && !!me);
   document.body.classList.toggle("reading", page === "post" && !!$("#comment"));
   syncTags();
@@ -304,8 +313,11 @@ async function render(refresh = false) {
   if (isForm && !moved && refresh) return;
   const key = `${location.hash}|${sort}|${term}|${utab}`;
   if (!isForm && (moved || !refresh)) {
+    if (moved) painted = "";
+    const goingBack = moved && history.state?.seen; // only pages already visited carry this mark
+    history.replaceState({ seen: true }, "");
     paint(cache.get(key) ?? skeleton(page, Number(arg)), page);
-    if (moved) scrollTo(0, 0);
+    if (moved) scrollTo(0, goingBack ? positions.get(location.hash) ?? 0 : 0);
   }
   shownRoute = location.hash;
   try {
@@ -465,8 +477,9 @@ function place() {
   const f = $("#comment");
   if (!f) return;
   document.body.classList.toggle("kb", !!document.activeElement?.matches("textarea"));
-  f.style.bottom = "auto";
-  f.style.top = Math.round(vv.offsetTop + vv.height - f.offsetHeight) + "px";
+  const typing = !!document.activeElement?.matches("#comment textarea");
+  f.style.bottom = typing ? "auto" : "";
+  f.style.top = typing ? Math.round(vv.offsetTop + vv.height - f.offsetHeight) + "px" : "";
 }
 vv?.addEventListener("resize", place);
 vv?.addEventListener("scroll", place);
@@ -592,7 +605,7 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "save") {
       const on = b.classList.contains("on");
-      const show = (saved) => patch((root) => root.querySelectorAll(`[data-act=save][data-id="${id}"]`).forEach((x) => { x.classList.toggle("on", saved); }));
+      const show = (saved) => patch((root) => root.querySelectorAll(`[data-act=save][data-id="${id}"]`).forEach((x) => { x.classList.toggle("on", saved); x.querySelector(".label").textContent = saved ? "Saved" : "Save"; }));
       show(!on);
       try {
         if (on) ok(await db.from("saves").delete().match(key));
@@ -738,6 +751,7 @@ async function loadMe() {
 
 addEventListener("hashchange", (e) => {
   navigated = true;
+  positions.set(new URL(e.oldURL).hash, scrollY);
   if (!location.hash.startsWith("#/u/")) utab = "Posts";
   const c = e.oldURL.split("#/c/")[1];
   if (location.hash === "#/submit") sessionStorage.setItem("from", c ? decodeURIComponent(c) : "");

@@ -123,3 +123,20 @@ nav .i{width:23px;height:23px}
 nav a.here{color:var(--accent)}
 nav{padding-top:6px}
 .warn{border:0;background:color-mix(in srgb,var(--accent) 12%,transparent)}
+
+/* soft pill buttons, no rings */
+.actions{flex-wrap:wrap;gap:5px;margin:6px 0 0}
+.act{gap:4px;justify-content:center;min-height:36px;padding:7px 9px;color:var(--ink);background:var(--soft);border-radius:20px}
+.act .i{width:17px;height:17px}
+.act.on{color:var(--accent)}
+.vote,.actions .vote{margin:0;padding:0;background:var(--soft);border-radius:20px}
+.vote .act{background:none}
+.vote .score{color:var(--ink)}
+button,a,label,.act{outline:0;box-shadow:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:2px solid var(--mute)}
+.on,button.on,.act.on{outline:0}
+.actions{gap:4px}
+.act{font-size:12px;padding:7px 8px}
+.act .i{width:16px;height:16px}
+.vote .act{padding:7px}
+.vote .score{min-width:14px;font-size:12px}
