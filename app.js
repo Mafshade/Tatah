@@ -260,12 +260,15 @@ async function userPage(name) {
 
 async function modPage() {
   if (!me?.is_mod) return '<div class="empty">Moderators only.</div>';
-  const [q, b] = await Promise.all([db.rpc("mod_queue"), db.rpc("mod_bans")]);
-  const items = ok(q), bans = ok(b);
+  const [q, b, l] = await Promise.all([db.rpc("mod_queue"), db.rpc("mod_bans"), db.rpc("mod_list")]);
+  const items = ok(q), bans = ok(b), mods = ok(l);
+  const owner = mods.some((x) => x.is_owner && x.username === me.username);
   return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Moderator tools</b></div>
     ${items.map((x) => `<div class="pad"><div class="mute">${x.kind === "post" ? "Post" : "Comment"} by ${x.username ? "u/" + esc(x.username) : "Anonymous"} · ${x.total} ${x.total == 1 ? "report" : "reports"}: ${esc(x.reasons)}${x.hidden ? " · hidden" : ""}</div>
       <p>${esc(x.content)}</p>${frame(x.image_url)}
       <div class="row"><a class="pill" href="#/post/${x.post_id}">View</a>${[["keep", "Keep"], ["remove", "Remove"], ["ban", "Remove + ban"]].map(([a, t]) => `<button data-act="mod" data-name="${x.kind}" data-id="${x.id}" data-v="${a}">${t}</button>`).join("")}</div></div>`).join("") || '<div class="empty">Nothing is waiting for review.</div>'}
+    <h2 class="pad">Moderators</h2>${mods.map((x) => `<div class="pad row">${avatar(x.username)}<span class="grow">u/${esc(x.username)}${x.is_owner ? " · Owner" : ""}</span>${owner && !x.is_owner ? `<button data-act="unmod" data-name="${esc(x.username)}">Remove</button>` : ""}</div>`).join("")}
+    ${owner ? '<form id="addmod" class="pad row"><input name="username" placeholder="Username to add" autocapitalize="none" maxlength="20" aria-label="Username"><button class="solid">Add</button></form>' : ""}
     <h2 class="pad">Banned accounts</h2>${bans.map((x) => `<div class="pad row"><span class="grow">${esc(x.label)} · ${ago(x.created_at)}</span><button data-act="unban" data-id="${x.id}">Unban</button></div>`).join("") || '<div class="pad mute">No one is banned.</div>'}`;
 }
 
@@ -442,6 +445,21 @@ async function shareLink(url) {
   return true;
 }
 
+/* ---------- Confirmation dialog ---------- */
+function ask(title, message, yes) {
+  return new Promise((done) => {
+    const d = document.createElement("dialog");
+    d.className = "confirm";
+    d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(message)}</p>
+      <div class="row"><button value="no" autofocus>Cancel</button><button value="yes" class="solid">${esc(yes)}</button></div></form>`;
+    d.addEventListener("submit", (e) => e.stopPropagation());
+    d.addEventListener("click", (e) => { if (e.target === d) d.close("no"); });
+    d.addEventListener("close", () => { d.remove(); done(d.returnValue === "yes"); });
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
 /* ---------- Reporting ---------- */
 const REASONS = ["Spam", "Abuse or harassment", "Hate speech", "False information", "Something else"];
 function askReason(kind, id) {
@@ -585,12 +603,12 @@ document.addEventListener("click", async (e) => {
       return await shareLink(`${location.origin}/i/${code}`);
     }
     if (act === "resetinvite") {
-      if (!confirm("The old invite link will stop working. Continue?")) return;
+      if (!(await ask("Reset invite link?", "The old link will stop working.", "Reset link"))) return;
       ok(await db.rpc("reset_invite", { p_community: name }));
       return toast("New invite link ready. Tap Invite people to share it.");
     }
     if (act === "join") {
-      if (b.classList.contains("on") && b.dataset.private && !confirm("Leave this invite-only community? You will need an invite to return.")) return;
+      if (b.classList.contains("on") && b.dataset.private && !(await ask("Leave community?", "It is invite only, so you will need a new invite to return.", "Leave"))) return;
       if (b.classList.contains("on")) ok(await db.from("memberships").delete().match({ community: name, user_id: me.id }));
       else ok(await db.from("memberships").insert({ community: name, user_id: me.id }));
       forget();
@@ -652,7 +670,7 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "block") {
       const on = blocked.has(name);
-      if (!on && !confirm("Block this user? You won't see their named posts and comments.")) return;
+      if (!on && !(await ask("Block user?", "You won't see their named posts and comments.", "Block"))) return;
       if (on) ok(await db.from("blocks").delete().match({ user_id: me.id, blocked: name }));
       else ok(await db.from("blocks").insert({ user_id: me.id, blocked: name }));
       on ? blocked.delete(name) : blocked.add(name);
@@ -660,11 +678,16 @@ document.addEventListener("click", async (e) => {
       return render(true);
     }
     if (act === "mod") {
-      if (v !== "keep" && !confirm(v === "ban" ? "Remove this and ban the account?" : "Remove this?")) return;
+      if (v !== "keep" && !(await ask(v === "ban" ? "Remove and ban?" : "Remove?", v === "ban" ? "The content is removed and the account can no longer post." : "This content will be removed for everyone.", v === "ban" ? "Remove and ban" : "Remove"))) return;
       const images = ok(await db.rpc("mod_action", { p_kind: name, p_id: id, p_action: v }));
       await removeImages(images || []).catch(console.error);
       forget();
       toast(v === "keep" ? "Kept and restored." : "Removed.");
+      return render(true);
+    }
+    if (act === "unmod") {
+      if (!(await ask("Remove moderator?", `u/${name} will lose moderator tools.`, "Remove"))) return;
+      ok(await db.rpc("mod_set", { p_username: name, p_on: false }));
       return render(true);
     }
     if (act === "unban") {
@@ -672,7 +695,7 @@ document.addEventListener("click", async (e) => {
       return render(true);
     }
     if (act === "delete") {
-      if (!confirm("Delete this post?")) return;
+      if (!(await ask("Delete post?", "The post and all its comments will be removed for everyone.", "Delete"))) return;
       const p = ok(await db.from("posts").select("image_url").eq("id", id).single());
       const c = ok(await db.from("comments").select("image_url").eq("post_id", id));
       await removeImages([p.image_url, ...c.map((x) => x.image_url)]).catch(console.error);
@@ -684,9 +707,16 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (act === "uncomment") {
-      if (!confirm("Delete this comment and its replies?")) return;
-      ok(await db.from("comments").delete().eq("id", id));
+      if (!(await ask("Delete comment?", "This comment and its replies will be removed.", "Delete"))) return;
+      const thread = b.closest(".thread");
+      thread.hidden = true; // disappears at once
+      try {
+        const photos = ok(await db.from("comments").select("image_url").or(`id.eq.${id},parent_id.eq.${id}`));
+        ok(await db.from("comments").delete().eq("id", id));
+        await removeImages(photos.map((x) => x.image_url)).catch(console.error);
+      } catch (err) { thread.hidden = false; throw err; }
       cache.clear();
+      toast("Comment deleted.");
       return render(true);
     }
   } catch (err) { fail(err); }
@@ -755,6 +785,17 @@ document.addEventListener("submit", async (e) => {
     }
     return;
   }
+  if (form.id === "addmod") {
+    const username = f.get("username").trim().replace(/^u\//, "");
+    if (!username) return;
+    try {
+      if (!(await ask("Add moderator?", `u/${username} will be able to remove content and ban users.`, "Add"))) return;
+      ok(await db.rpc("mod_set", { p_username: username, p_on: true }));
+      toast("Moderator added.");
+      await render(true);
+    } catch (err) { fail(err); }
+    return;
+  }
   if (form.id === "bio") {
     try {
       ok(await db.from("profiles").update({ bio: f.get("bio").trim() }).eq("id", me.id));
@@ -798,7 +839,10 @@ async function loadMe() {
   if (!data.session) { me = null; return store.set("tatah_me", null); }
   const id = data.session.user.id;
   const fetchMe = async () => { me = ok(await db.from("profiles").select("*").eq("id", id).maybeSingle()); store.set("tatah_me", me); };
-  if (me?.id === id) fetchMe().catch(console.error); // use the saved name now, check it quietly
+  if (me?.id === id) { // use the saved name now, check it quietly
+    const wasMod = me.is_mod;
+    fetchMe().then(() => { if (me?.is_mod !== wasMod) { cache.clear(); render(true); } }).catch(console.error);
+  }
   else await fetchMe();
   const { data: rows } = await db.from("blocks").select("blocked");
   blocked = new Set((rows || []).map((x) => x.blocked));

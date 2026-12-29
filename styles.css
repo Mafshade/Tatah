@@ -145,3 +145,12 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--mute)}
 #sheet{position:fixed;inset:0;z-index:8;display:flex;align-items:flex-end;justify-content:center;background:#0008}
 #sheet>div{display:flex;flex-direction:column;gap:8px;width:100%;max-width:640px;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:var(--bg);border-radius:18px 18px 0 0}
 #sheet button{padding:12px;font-size:15px}
+
+/* confirmation dialog */
+dialog.confirm{width:min(320px,calc(100vw - 40px));padding:20px;border:0;border-radius:20px;background:var(--bg);color:var(--ink);box-shadow:0 12px 40px #0006}
+dialog.confirm::backdrop{background:#0009}
+dialog.confirm h2{margin:0 0 6px}
+dialog.confirm p{color:var(--mute);margin-bottom:18px}
+dialog.confirm button{flex:1;padding:12px;font-size:14px}
+.thread .photo{max-width:300px}
+.thread .photo img{max-height:340px}
