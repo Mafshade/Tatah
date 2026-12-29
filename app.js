@@ -28,6 +28,7 @@ const paths = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   shield: '<path d="M12 3l8 3v6c0 4.500-3.500 8-8 9-4.500-1-8-4.500-8-9V6z"/>',
   chart: '<path d="M5 20V11M12 20V4M19 20v-6"/>',
+  eye: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
@@ -101,11 +102,11 @@ function card(p, m, full = false) {
   const body = p.body ? `<p class="${full ? "" : "clamp mute"}">${esc(p.body)}</p>` : "";
   const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url)}`;
   known.set(p.id, { p, m });
-  return `<article>
+  return `<article data-post="${p.id}">
     <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="#/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
       <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
     ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
-    <div class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</div>
+    <div class="row meta"><span class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</span><span class="views" data-views="${p.id}">${icon("eye")}<span class="n">${p.view_count || 0}</span> ${p.view_count == 1 ? "view" : "views"}</span></div>
     <div class="actions">
       <button class="act like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like">${icon("heart")}<span class="n">${p.like_count || 0}</span></button>
       <span class="vote"><button class="act ${v === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button class="act ${v === -1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="-1" aria-label="Downvote">${icon("down")}</button></span>
@@ -236,7 +237,7 @@ async function profile() {
       <div class="row"><button data-act="openform" data-name="bio">${mine.bio ? "Edit bio" : "Add bio"}</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></div>
     <form id="bio" class="pad stack" hidden><textarea name="bio" rows="3" maxlength="200" placeholder="Tell people about yourself" aria-label="Bio">${esc(mine.bio)}</textarea>
       <div class="row"><button class="solid">Save</button><button type="button" data-act="closeform" data-name="bio">Cancel</button></div></form>
-    <div class="pad"><a class="pill wide" href="#/stats">${icon("chart")}Analytics</a></div>
+    ${me.is_mod ? `<div class="pad"><a class="pill wide" href="#/stats">${icon("chart")}Visitor analytics</a></div>` : ""}
     ${me.is_mod ? `<div class="pad"><a class="pill solid wide" href="#/mod">${icon("shield")}Moderator tools</a></div>` : ""}
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
     ${hidden.length ? `<h2 class="pad">Your anonymous posts (only you see this list)</h2>${cards(hidden, m, "")}` : ""}
@@ -278,20 +279,16 @@ async function modPage() {
 
 const tiles = (list) => `<div class="tiles">${list.map(([label, value]) => `<div><b>${Number(value).toLocaleString()}</b><span>${label}</span></div>`).join("")}</div>`;
 async function statsPage() {
-  const [a, b] = await Promise.all([db.rpc("my_stats"), me.is_mod ? db.rpc("site_stats") : { data: null }]);
-  const mine = ok(a), site = ok(b);
-  let platform = "";
-  if (site) {
-    const top = Math.max(1, ...site.daily.map((d) => d.posts + d.comments));
-    platform = `<h2 class="pad">All of Tatah <span class="mute">moderators only</span></h2>
-      ${tiles([["Users", site.users], ["New this week", site.new_users], ["Posted or commented today", site.active_today], ["Posts", site.posts], ["Comments", site.comments], ["Votes", site.votes], ["Likes", site.likes], ["Shares", site.shares]])}
-      <div class="pad"><b>Posts and comments, last 7 days</b><div class="bars">${site.daily.map((d) => `<div title="${d.posts} posts, ${d.comments} comments"><small>${d.posts + d.comments}</small><i style="height:${Math.round(((d.posts + d.comments) / top) * 90)}px"></i><small>${esc(d.day)}</small></div>`).join("")}</div></div>
-      <div class="pad"><b>Busiest communities</b>${site.communities.map((c) => `<div class="row"><a class="grow" href="#/c/${esc(c.name)}">t/${esc(c.name)}</a><span class="mute">${c.posts} posts · ${c.comments} comments</span></div>`).join("")}</div>`;
-  }
-  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Analytics</b></div>
-    <h2 class="pad">Your activity <span class="mute">only you see this</span></h2>
-    ${tiles([["Posts", mine.posts], ["Comments", mine.comments], ["Comments on your posts", mine.replies], ["Likes", mine.likes], ["Upvotes", mine.upvotes], ["Downvotes", mine.downvotes], ["Shares", mine.shares]])}
-    ${platform}`;
+  if (!me.is_mod) return '<div class="empty">Moderators only.</div>';
+  const x = ok(await db.rpc("visitor_stats"));
+  const top = Math.max(1, ...x.daily.map((d) => d.visitors));
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Visitor analytics</b></div>
+    <h2 class="pad">Right now <span class="mute">active in the last 5 minutes</span></h2>
+    ${tiles([["People online", x.online], ["Logged-in users online", x.online_users]])}
+    ${x.periods.map((p) => `<h2 class="pad">${p.name}</h2>${tiles([["Visitors", p.visitors], ["Visits", p.visits], ["Active users", p.users]])}`).join("")}
+    <div class="pad"><b>Daily visitors</b><div class="bars">${x.daily.map((d) => `<div><small>${d.visitors}</small><i style="height:${Math.round((d.visitors / top) * 90)}px"></i><small>${esc(d.day)}</small></div>`).join("")}</div></div>
+    <h2 class="pad">All time</h2>${tiles([["Visitors", x.all_visitors], ["Visits", x.all_visits], ["Registered users", x.registered]])}
+    <p class="pad mute">${x.since ? "Counting since " + new Date(x.since).toLocaleDateString() + "." : "Counting starts with the next visit."} A visitor is one device or browser. A visit starts again after 30 minutes away.</p>`;
 }
 
 async function invitePage(code) {
@@ -492,6 +489,48 @@ function askReason(kind, id) {
 }
 const closeSheet = () => $("#sheet")?.remove();
 addEventListener("hashchange", closeSheet);
+
+/* ---------- Visitors and views ---------- */
+let visitor = store.get("tatah_visitor");
+if (!visitor) store.set("tatah_visitor", (visitor = crypto.randomUUID()));
+async function beat() {
+  if (document.hidden) return;
+  await dbReady;
+  const { error } = await db.rpc("track", { p_visitor: visitor });
+  if (error) console.error(error);
+}
+beat();
+setInterval(beat, 60000);
+document.addEventListener("visibilitychange", beat);
+
+// A post counts as viewed once it has been on screen for a second
+const counted = new Set(), waiting = new Map();
+let batch = new Set(), batchTimer;
+const watcher = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const id = Number(e.target.dataset.post);
+    clearTimeout(waiting.get(e.target));
+    if (!e.isIntersecting || counted.has(id) || document.hidden) continue;
+    // tall posts never fit half on screen, so a good slice of the screen also counts
+    if (e.intersectionRatio < 0.5 && e.intersectionRect.height < innerHeight * 0.5) continue;
+    waiting.set(e.target, setTimeout(() => {
+      if (!e.target.isConnected) return;
+      counted.add(id);
+      batch.add(id);
+      clearTimeout(batchTimer);
+      batchTimer = setTimeout(sendViews, 800);
+    }, 1000));
+  }
+}, { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] });
+async function sendViews() {
+  const ids = [...batch];
+  batch = new Set();
+  await dbReady;
+  const { data, error } = await db.rpc("view_posts", { p_visitor: visitor, p_ids: ids });
+  if (error) return ids.forEach((id) => counted.delete(id));
+  for (const id of data || []) patch((root) => root.querySelectorAll(`[data-views="${id}"] .n`).forEach((x) => (x.textContent = Number(x.textContent) + 1)));
+}
+new MutationObserver(() => app.querySelectorAll("article[data-post]").forEach((a) => watcher.observe(a))).observe(app, { childList: true, subtree: true });
 
 /* ---------- Events ---------- */
 // The main community can't also be a tag, and invite-only posts can't be tagged elsewhere
