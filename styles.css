@@ -1,0 +1,32 @@
+:root{--bg:#fff;--soft:#eef0f2;--ink:#0f1a1c;--mute:#5c6c74;--line:#e3e7e9;--accent:#d93a00;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1113;--soft:#222a2e;--ink:#eef1f3;--mute:#98a7ae;--line:#2a3236;--accent:#ff6a33;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;padding-bottom:64px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+header{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line)}
+#search{flex:1;min-width:0}
+.logo{display:flex;gap:4px;align-items:center;font-weight:800;font-size:19px;color:var(--accent)}
+.logo span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--bg)}
+input,textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--soft);border:1px solid transparent;border-radius:20px;padding:8px 14px}
+textarea{border-radius:14px}
+button,.pill{display:inline-flex;align-items:center;gap:6px;font:600 13px system-ui,sans-serif;color:var(--ink);background:var(--soft);border:0;border-radius:20px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+.solid{background:var(--accent);color:var(--bg)}
+.on{color:var(--accent);outline:1px solid var(--accent)}
+.tabs,.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tabs{padding:8px 12px;border-bottom:1px solid var(--line)}
+article,.pad{padding:12px;border-bottom:1px solid var(--line)}
+h1,h2{font-size:18px;margin:6px 0;overflow-wrap:anywhere}
+p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.mute{color:var(--mute);font-size:12px}
+.live{color:var(--accent);font-size:12px;font-weight:600;margin-bottom:8px}
+article img{display:block;width:100%;max-height:520px;object-fit:contain;background:var(--soft);border-radius:14px;margin:8px 0}
+.thread{border-left:2px solid var(--line);margin:10px 0 0;padding-left:10px}
+.stack>*{margin-bottom:10px}
+#notice{margin:0;padding:8px 12px;background:var(--soft)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:space-around;padding:14px 4px;background:var(--bg);border-top:1px solid var(--line);font-weight:600;font-size:13px}
+nav a.on{outline:0}
+.actions{gap:6px;flex-wrap:nowrap;overflow-x:auto}
+.actions>*{flex:none}
+.actions button,.actions .pill{padding:7px 10px}
+.actions span.pill{padding:0;gap:0}
+.actions span.pill button{background:none}
