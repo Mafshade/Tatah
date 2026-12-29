@@ -20,6 +20,10 @@ const paths = {
   like: '<path d="M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3l-1 4h6c1.300 0 2.200 1.200 1.900 2.400l-1.700 6c-.3 1-1.200 1.600-2.200 1.600H7"/>',
   mask: '<path d="M3 8c3-2 6-1 9 0 3-1 6-2 9 0 0 6-2 9-5 9-2 0-2.500-2-4-2s-2 2-4 2c-3 0-5-3-5-9z"/><path d="M7 11h2M15 11h2"/>',
   send: '<path d="M4 4l17 8-17 8 3-8zM7 12h14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  heart: '<path d="M12 20s-8-4.6-8-10.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 8 2.500C20 15.400 12 20 12 20z"/>',
+  share: '<path d="M14 5l6 6-6 6v-4c-6 0-9 2-10 6 0-7 3-10 10-10z"/>',
+  bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>', flag: '<path d="M5 21V4h13l-2 4 2 4H5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
@@ -64,15 +68,16 @@ const who = (name) => (name ? `<a href="#/u/${esc(name)}">u/${esc(name)}</a>` : 
 
 /* ---------- Data helpers ---------- */
 async function marks(posts) {
-  const empty = { votes: {}, saved: new Set(), own: new Set() };
+  const empty = { votes: {}, saved: new Set(), own: new Set(), liked: new Set() };
   if (!me || !posts.length) return empty;
   const ids = posts.map((p) => p.id);
-  const [v, s, a] = await Promise.all([
+  const [v, s, a, l] = await Promise.all([
     db.from("votes").select("post_id,value").eq("user_id", me.id).in("post_id", ids),
     db.from("saves").select("post_id").eq("user_id", me.id).in("post_id", ids),
     db.from("anon_posts").select("post_id").in("post_id", ids),
+    db.from("likes").select("post_id").eq("user_id", me.id).in("post_id", ids),
   ]);
-  return { votes: Object.fromEntries(ok(v).map((x) => [x.post_id, x.value])), saved: new Set(ok(s).map((x) => x.post_id)), own: new Set(ok(a).map((x) => x.post_id)) };
+  return { votes: Object.fromEntries(ok(v).map((x) => [x.post_id, x.value])), saved: new Set(ok(s).map((x) => x.post_id)), own: new Set(ok(a).map((x) => x.post_id)), liked: new Set(ok(l).map((x) => x.post_id)) };
 }
 const communities = async () => [...(commList ??= ok(await db.from("community_list").select("*").order("members", { ascending: false }).order("name")))];
 const joined = async () => (me ? ok(await db.from("memberships").select("community").eq("user_id", me.id)).map((x) => x.community) : []);
@@ -85,17 +90,19 @@ function card(p, m, full = false) {
   const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url)}`;
   known.set(p.id, { p, m });
   return `<article>
-    <div class="row">${avatar(p.username)}<div><a href="#/c/${esc(p.community)}"><b>t/${esc(p.community)}</b></a>
+    <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="#/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
       <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
     ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
     <div class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</div>
     <div class="actions">
-      <span class="pill vote"><button data-act="vote" data-id="${p.id}" data-v="1" class="${v === 1 ? "on" : ""}" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button data-act="vote" data-id="${p.id}" data-v="-1" class="${v === -1 ? "on" : ""}" aria-label="Downvote">${icon("down")}</button></span>
-      ${full ? `<button data-act="close" class="on" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="pill" href="#/post/${p.id}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
-      <button data-act="share" data-id="${p.id}">Share</button>
-      <button data-act="save" data-id="${p.id}" class="${m.saved.has(p.id) ? "on" : ""}">${m.saved.has(p.id) ? "Saved" : "Save"}</button>
-      ${full && me && !mine ? `<button data-act="report" data-id="${p.id}">Report</button>` : ""}
-      ${full && (mine || me?.is_mod) ? `<button data-act="delete" data-id="${p.id}">Delete</button>` : ""}
+      <button class="act like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like">${icon("heart")}<span class="n">${p.like_count || 0}</span></button>
+      <span class="vote"><button class="act ${v === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button class="act ${v === -1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="-1" aria-label="Downvote">${icon("down")}</button></span>
+      ${full ? `<button class="act" data-act="close" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="act" href="#/post/${p.id}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
+      <button class="act" data-act="share" data-id="${p.id}" aria-label="Share">${icon("share")}<span class="n">${p.share_count || 0}</span></button>
+      <span class="grow"></span>
+      <button class="act save ${m.saved.has(p.id) ? "on" : ""}" data-act="save" data-id="${p.id}" aria-label="Save">${icon("bookmark")}</button>
+      ${full && me && !mine ? `<button class="act" data-act="report" data-id="${p.id}" aria-label="Report">${icon("flag")}</button>` : ""}
+      ${full && (mine || me?.is_mod) ? `<button class="act" data-act="delete" data-id="${p.id}" aria-label="Delete">${icon("trash")}</button>` : ""}
     </div></article>`;
 }
 const cards = (posts, m, none) => posts.map((p) => card(p, m)).join("") || `<div class="empty">${none}</div>`;
@@ -108,11 +115,11 @@ async function feed(name) {
     mineList = await joined();
   }
   let q = db.from("feed").select("*");
-  if (name) q = q.eq("community", name);
+  if (name) q = q.or(`community.eq.${info.name},tags.cs.{${info.name}}`);
   if (term) q = q.ilike("title", `%${like(term)}%`);
   if (sort === "Hot") q = q.order("talking", { ascending: false }).order("score", { ascending: false });
   if (sort === "Top") q = q.order("score", { ascending: false });
-  if (sort === "Joined") { const list = await joined(); q = q.in("community", list.length ? list : ["-"]); }
+  if (sort === "Joined") { const list = await joined(); q = list.length ? q.or(`community.in.(${list}),tags.ov.{${list}}`) : q.eq("community", "-"); }
   const posts = ok(await q.order("created_at", { ascending: false }).limit(50));
   const m = await marks(posts);
   const isIn = mineList.includes(name);
@@ -159,7 +166,7 @@ async function postPage(id) {
       <textarea name="body" rows="1" maxlength="2000" placeholder="Add a comment" aria-label="Add a comment"></textarea>
       <div class="row">
         <label class="pill tool" aria-label="Add image">${icon("image")}<input type="file" accept="image/*" hidden></label>
-        <button type="button" class="tool like ${m.votes[p.id] === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Like this post">${icon("like")}</button>
+        <button type="button" class="tool like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like this post">${icon("heart")}</button>
         ${p.allow_anon ? `<button type="button" class="tool" data-act="toggle" aria-pressed="false">${icon("mask")}Anonymous</button>` : ""}
         <span class="grow"></span><button class="solid">${icon("send")}Send</button>
       </div></form>`
@@ -175,7 +182,8 @@ async function composer() {
   return `<form id="new" class="compose">
     <div class="row bar"><button type="button" data-act="back">Cancel</button><button class="solid" id="postbtn" disabled>Post</button></div>
     <div class="write">${avatar(me.username)}<div class="grow">
-      <select name="community" aria-label="Community">${all.map((c) => `<option ${c.name === from ? "selected" : ""} value="${esc(c.name)}">t/${esc(c.name)}</option>`).join("")}</select>
+      <select name="community" aria-label="Community">${all.map((c) => `<option ${c.name === from ? "selected" : ""} data-private="${c.private ? 1 : ""}" value="${esc(c.name)}">t/${esc(c.name)}</option>`).join("")}</select>
+      <div class="tags" aria-label="Also tag up to 2 communities"><span class="mute">Also in:</span>${all.filter((c) => !c.private).map((c) => `<button type="button" class="tag" data-act="tag" data-name="${esc(c.name)}" aria-pressed="false">t/${esc(c.name)}</button>`).join("")}</div>
       <textarea name="text" maxlength="5000" placeholder="What's happening?" aria-label="Post text"></textarea>
       <div id="preview"></div></div></div>
     <div class="row tools">
@@ -278,8 +286,11 @@ function paint(html, page) {
   else { clearPhoto(); replyTo = null; app.innerHTML = html; }
   document.body.classList.toggle("composing", page === "submit" && !!me);
   document.body.classList.toggle("reading", page === "post" && !!$("#comment"));
+  syncTags();
   drawOutbox();
   place();
+  const tab = { "": "#/", c: "#/communities", communities: "#/communities", newcommunity: "#/communities", submit: "#/submit", profile: "#/profile" }[route()[1] ?? ""];
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("here", a.getAttribute("href") === tab));
   $("#account").textContent = me ? me.username : "Log in";
   $("#account").href = me ? "#/profile" : "#/login";
 }
@@ -335,7 +346,7 @@ function drawOutbox() {
   const slot = $("#outbox");
   if (!slot) return;
   const [, page = "", arg = ""] = route();
-  const items = outbox.filter((o) => page === "post" ? o.post === Number(arg) : o.kind === "post" && (!page || (page === "c" && decodeURIComponent(arg) === o.community)));
+  const items = outbox.filter((o) => page === "post" ? o.post === Number(arg) : o.kind === "post" && (!page || (page === "c" && [o.community, ...o.tags].includes(decodeURIComponent(arg)))));
   slot.innerHTML = items.map((o) => `<div class="${o.kind === "post" ? "pad" : "thread"} sending">
     <div class="row">${avatar(o.anon ? null : me?.username)}<div class="mute"><b>${who(o.anon ? null : me?.username)}</b> · ${o.error ? "Not sent" : "Sending…"}</div></div>
     <p>${esc(o.text)}</p>${frame(o.url)}
@@ -391,14 +402,32 @@ const removeImages = async (urls) => {
 };
 
 /* ---------- Sharing ---------- */
-async function shareLink(url, title, text) {
-  if (navigator.share) return navigator.share({ title, text, url }).catch((e) => { if (e.name !== "AbortError") fail(e); });
-  await navigator.clipboard.writeText(`${text}\n${url}`);
+// Only the link is sent: the app receiving it loads the title, text and photo itself
+async function shareLink(url) {
+  if (navigator.share) {
+    try { await navigator.share({ url }); return true; }
+    catch (e) { if (e.name !== "AbortError") fail(e); return false; }
+  }
+  await navigator.clipboard.writeText(url);
   toast("Link copied.");
+  return true;
 }
 
 /* ---------- Events ---------- */
+// The main community can't also be a tag, and invite-only posts can't be tagged elsewhere
+function syncTags() {
+  const select = $("#new select");
+  if (!select) return;
+  const closed = !!select.selectedOptions[0]?.dataset.private;
+  $("#new .tags").hidden = closed;
+  $("#new .tags").querySelectorAll(".tag").forEach((t) => {
+    t.hidden = t.dataset.name === select.value;
+    if (t.hidden || closed) { t.setAttribute("aria-pressed", "false"); t.classList.remove("on"); }
+  });
+}
+
 document.addEventListener("change", async (e) => {
+  if (e.target.name === "community") return syncTags();
   if (e.target.type !== "file" || !e.target.files[0]) return;
   try {
     const blob = await shrink(e.target.files[0]);
@@ -453,13 +482,19 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
-    if (!["closetoast", "toggle", "showpass", "nophoto"].includes(act)) await dbReady;
+    if (!["closetoast", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "retry") return render();
     if (act === "back") return history.length > 1 ? history.back() : (location.hash = "#/");
     if (act === "sort") { sort = v; return render(); }
     if (act === "clearsearch") { term = ""; $("#search input").value = ""; return render(); }
     if (act === "nophoto") return clearPhoto();
+    if (act === "tag") {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      if (on && $("#new").querySelectorAll(".tag[aria-pressed=true]").length >= 2) return toast("You can tag 2 extra communities.");
+      b.setAttribute("aria-pressed", on);
+      return b.classList.toggle("on", on);
+    }
     if (act === "toggle") {
       const on = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", on);
@@ -474,9 +509,10 @@ document.addEventListener("click", async (e) => {
       return (b.textContent = show ? "Hide password" : "Show password");
     }
     if (act === "share") {
-      const p = known.get(id)?.p;
-      const snippet = p ? [p.title, p.body].filter(Boolean).join("\n").slice(0, 200) : "A post on Tatah";
-      return await shareLink(`${location.origin}/p/${id}`, p?.title ?? "Tatah", snippet);
+      if (!(await shareLink(`${location.origin}/p/${id}`)) || !me) return;
+      const { error } = await db.from("shares").insert({ post_id: id, user_id: me.id });
+      if (error) { if (error.code === "23505") return; throw error; } // each person counts once
+      return patch((root) => root.querySelectorAll(`[data-act=share][data-id="${id}"] .n`).forEach((x) => (x.textContent = Number(x.textContent) + 1)));
     }
     if (act === "close") return navigated ? history.back() : (location.hash = "#/");
     if (act === "utab") { utab = v; return render(); }
@@ -505,7 +541,7 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "invite") {
       const { code } = ok(await db.from("community_invites").select("code").eq("community", name).single());
-      return await shareLink(`${location.origin}/i/${code}`, "Join t/" + name, `Join my community t/${name} on Tatah`);
+      return await shareLink(`${location.origin}/i/${code}`);
     }
     if (act === "resetinvite") {
       if (!confirm("The old invite link will stop working. Continue?")) return;
@@ -537,9 +573,26 @@ document.addEventListener("click", async (e) => {
       });
       return;
     }
+    if (act === "like") {
+      const on = b.classList.contains("on");
+      const show = (liked) => patch((root) => root.querySelectorAll(`[data-act=like][data-id="${id}"]`).forEach((x) => {
+        const was = x.classList.contains("on");
+        x.classList.toggle("on", liked);
+        const n = x.querySelector(".n");
+        if (n && was !== liked) n.textContent = Number(n.textContent) + (liked ? 1 : -1);
+      }));
+      show(!on);
+      voteChain = voteChain.then(async () => {
+        try {
+          if (on) ok(await db.from("likes").delete().match(key));
+          else ok(await db.from("likes").insert(key));
+        } catch (err) { show(on); fail(err); }
+      });
+      return;
+    }
     if (act === "save") {
       const on = b.classList.contains("on");
-      const show = (saved) => patch((root) => root.querySelectorAll(`[data-act=save][data-id="${id}"]`).forEach((x) => { x.classList.toggle("on", saved); x.textContent = saved ? "Saved" : "Save"; }));
+      const show = (saved) => patch((root) => root.querySelectorAll(`[data-act=save][data-id="${id}"]`).forEach((x) => { x.classList.toggle("on", saved); }));
       show(!on);
       try {
         if (on) ok(await db.from("saves").delete().match(key));
@@ -618,8 +671,8 @@ document.addEventListener("submit", async (e) => {
       // The first line becomes the headline
       let title = text.split("\n")[0];
       if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
-      const community = f.get("community"), anon = pressed($("[data-name=anon]", form));
-      queue({ kind: "post", community, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)) } });
+      const community = f.get("community"), tags = [...form.querySelectorAll(".tag[aria-pressed=true]")].map((x) => x.dataset.name), anon = pressed($("[data-name=anon]", form));
+      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags } });
       sort = "New"; term = "";
       location.replace("#/");
     } else {
