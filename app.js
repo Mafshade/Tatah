@@ -27,6 +27,7 @@ const paths = {
   bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>', flag: '<path d="M5 21V4h13l-2 4 2 4H5"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   shield: '<path d="M12 3l8 3v6c0 4.500-3.500 8-8 9-4.500-1-8-4.500-8-9V6z"/>',
+  chart: '<path d="M5 20V11M12 20V4M19 20v-6"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
@@ -231,8 +232,11 @@ async function profile() {
   const m = await marks([...named, ...hidden, ...kept]);
   return `<div class="banner"></div><div class="pad row">${avatar(me.username)}<div class="grow"><h1>u/${esc(me.username)}</h1>
       <div class="mute">${named.reduce((n, p) => n + p.score, 0)} Tally</div></div><button data-act="logout">Log out</button></div>
-    <form id="bio" class="pad stack"><textarea name="bio" rows="2" maxlength="200" placeholder="Add a short bio" aria-label="Bio">${esc(mine.bio)}</textarea>
-      <div class="row"><button class="solid">Save bio</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></form>
+    <div class="pad" id="bioview"><p id="biotext">${esc(mine.bio)}</p>
+      <div class="row"><button data-act="openform" data-name="bio">${mine.bio ? "Edit bio" : "Add bio"}</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></div>
+    <form id="bio" class="pad stack" hidden><textarea name="bio" rows="3" maxlength="200" placeholder="Tell people about yourself" aria-label="Bio">${esc(mine.bio)}</textarea>
+      <div class="row"><button class="solid">Save</button><button type="button" data-act="closeform" data-name="bio">Cancel</button></div></form>
+    <div class="pad"><a class="pill wide" href="#/stats">${icon("chart")}Analytics</a></div>
     ${me.is_mod ? `<div class="pad"><a class="pill solid wide" href="#/mod">${icon("shield")}Moderator tools</a></div>` : ""}
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
     ${hidden.length ? `<h2 class="pad">Your anonymous posts (only you see this list)</h2>${cards(hidden, m, "")}` : ""}
@@ -268,8 +272,26 @@ async function modPage() {
       <p>${esc(x.content)}</p>${frame(x.image_url)}
       <div class="row"><a class="pill" href="#/post/${x.post_id}">View</a>${[["keep", "Keep"], ["remove", "Remove"], ["ban", "Remove + ban"]].map(([a, t]) => `<button data-act="mod" data-name="${x.kind}" data-id="${x.id}" data-v="${a}">${t}</button>`).join("")}</div></div>`).join("") || '<div class="empty">Nothing is waiting for review.</div>'}
     <h2 class="pad">Moderators</h2>${mods.map((x) => `<div class="pad row">${avatar(x.username)}<span class="grow">u/${esc(x.username)}${x.is_owner ? " · Owner" : ""}</span>${owner && !x.is_owner ? `<button data-act="unmod" data-name="${esc(x.username)}">Remove</button>` : ""}</div>`).join("")}
-    ${owner ? '<form id="addmod" class="pad row"><input name="username" placeholder="Username to add" autocapitalize="none" maxlength="20" aria-label="Username"><button class="solid">Add</button></form>' : ""}
+    ${owner ? '<div class="pad" id="addmodview"><button data-act="openform" data-name="addmod">Add moderator</button></div><form id="addmod" class="pad row" hidden><input name="username" placeholder="Username to add" autocapitalize="none" maxlength="20" aria-label="Username"><button class="solid">Add</button><button type="button" data-act="closeform" data-name="addmod">Cancel</button></form>' : ""}
     <h2 class="pad">Banned accounts</h2>${bans.map((x) => `<div class="pad row"><span class="grow">${esc(x.label)} · ${ago(x.created_at)}</span><button data-act="unban" data-id="${x.id}">Unban</button></div>`).join("") || '<div class="pad mute">No one is banned.</div>'}`;
+}
+
+const tiles = (list) => `<div class="tiles">${list.map(([label, value]) => `<div><b>${Number(value).toLocaleString()}</b><span>${label}</span></div>`).join("")}</div>`;
+async function statsPage() {
+  const [a, b] = await Promise.all([db.rpc("my_stats"), me.is_mod ? db.rpc("site_stats") : { data: null }]);
+  const mine = ok(a), site = ok(b);
+  let platform = "";
+  if (site) {
+    const top = Math.max(1, ...site.daily.map((d) => d.posts + d.comments));
+    platform = `<h2 class="pad">All of Tatah <span class="mute">moderators only</span></h2>
+      ${tiles([["Users", site.users], ["New this week", site.new_users], ["Posted or commented today", site.active_today], ["Posts", site.posts], ["Comments", site.comments], ["Votes", site.votes], ["Likes", site.likes], ["Shares", site.shares]])}
+      <div class="pad"><b>Posts and comments, last 7 days</b><div class="bars">${site.daily.map((d) => `<div title="${d.posts} posts, ${d.comments} comments"><small>${d.posts + d.comments}</small><i style="height:${Math.round(((d.posts + d.comments) / top) * 90)}px"></i><small>${esc(d.day)}</small></div>`).join("")}</div></div>
+      <div class="pad"><b>Busiest communities</b>${site.communities.map((c) => `<div class="row"><a class="grow" href="#/c/${esc(c.name)}">t/${esc(c.name)}</a><span class="mute">${c.posts} posts · ${c.comments} comments</span></div>`).join("")}</div>`;
+  }
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Analytics</b></div>
+    <h2 class="pad">Your activity <span class="mute">only you see this</span></h2>
+    ${tiles([["Posts", mine.posts], ["Comments", mine.comments], ["Comments on your posts", mine.replies], ["Likes", mine.likes], ["Upvotes", mine.upvotes], ["Downvotes", mine.downvotes], ["Shares", mine.shares]])}
+    ${platform}`;
 }
 
 async function invitePage(code) {
@@ -326,7 +348,7 @@ function paint(html, page) {
 async function render(refresh = false) {
   const mine = ++turn;
   const [, page = "", arg = ""] = route();
-  const needsLogin = ["submit", "profile", "newcommunity"].includes(page) && !me;
+  const needsLogin = ["submit", "profile", "newcommunity", "stats"].includes(page) && !me;
   const isForm = needsLogin || ["submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
   const moved = shownRoute !== location.hash;
   if (isForm && !moved && refresh) return;
@@ -345,6 +367,7 @@ async function render(refresh = false) {
       : page === "post" ? postPage(Number(arg)) : page === "c" ? feed(decodeURIComponent(arg))
       : page === "u" ? userPage(decodeURIComponent(arg)) : page === "invite" ? invitePage(arg)
       : page === "mod" ? modPage()
+      : page === "stats" ? statsPage()
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
@@ -540,7 +563,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
-    if (!["closetoast", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
+    if (!["closetoast", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "closesheet") { if (e.target === b) closeSheet(); return; }
     if (act === "retry") return render();
@@ -548,6 +571,13 @@ document.addEventListener("click", async (e) => {
     if (act === "sort") { sort = v; return render(); }
     if (act === "clearsearch") { term = ""; $("#search input").value = ""; return render(); }
     if (act === "nophoto") return clearPhoto();
+    if (act === "openform" || act === "closeform") {
+      const open = act === "openform", form = $("#" + name);
+      if (!open) form.reset();
+      form.hidden = !open;
+      $("#" + name + "view").hidden = open;
+      return open ? $("input, textarea", form).focus() : undefined;
+    }
     if (act === "tag") {
       const on = b.getAttribute("aria-pressed") !== "true";
       if (on && $("#new").querySelectorAll(".tag[aria-pressed=true]").length >= 2) return toast("You can tag 2 extra communities.");
@@ -733,7 +763,8 @@ async function authSubmit(form, f) {
   if ((mode === "signup" || mode === "newpassword") && password.length < 8) bad("password", "Password needs at least 8 characters.");
   if (mode === "forgot") {
     ok(await db.auth.resetPasswordForEmail(email, { redirectTo: back }));
-    return toast("If that email has an account, a reset link is on its way.");
+    form.innerHTML = `<h1>Check your email</h1><p>If <b>${esc(email)}</b> has an account, a reset link is on its way.</p><a class="pill solid wide" href="#/login">Back to log in</a>`;
+    return;
   }
   if (mode === "newpassword") {
     ok(await db.auth.updateUser({ password }));
@@ -792,14 +823,26 @@ document.addEventListener("submit", async (e) => {
       if (!(await ask("Add moderator?", `u/${username} will be able to remove content and ban users.`, "Add"))) return;
       ok(await db.rpc("mod_set", { p_username: username, p_on: true }));
       toast("Moderator added.");
+      document.activeElement.blur();
+      form.reset();
+      form.hidden = true;
+      $("#addmodview").hidden = false;
       await render(true);
     } catch (err) { fail(err); }
     return;
   }
   if (form.id === "bio") {
     try {
-      ok(await db.from("profiles").update({ bio: f.get("bio").trim() }).eq("id", me.id));
+      const bio = f.get("bio").trim();
+      ok(await db.from("profiles").update({ bio }).eq("id", me.id));
       cache.clear();
+      painted = "";
+      $("textarea", form).defaultValue = bio;
+      $("#biotext").textContent = bio;
+      $("[data-act=openform]").textContent = bio ? "Edit bio" : "Add bio";
+      document.activeElement.blur();
+      form.hidden = true;
+      $("#bioview").hidden = false;
       toast("Bio saved.");
     } catch (err) { fail(err); }
     return;
