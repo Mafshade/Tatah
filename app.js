@@ -8,6 +8,7 @@ const cache = new Map();   // pages already seen, so they open instantly
 const known = new Map();   // posts already loaded
 let outbox = [];           // posts and comments still being sent
 const positions = new Map();
+let blocked = new Set();
 let painted = "", utab = "Posts", navigated = false, commList = null, shownRoute = null, voteChain = Promise.resolve(), ready;
 const dbReady = new Promise((done) => (ready = done));
 const store = {
@@ -25,6 +26,7 @@ const paths = {
   share: '<path d="M14 5l6 6-6 6v-4c-6 0-9 2-10 6 0-7 3-10 10-10z"/>',
   bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>', flag: '<path d="M5 21V4h13l-2 4 2 4H5"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.500-3.500 8-8 9-4.500-1-8-4.500-8-9V6z"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
@@ -113,7 +115,7 @@ function card(p, m, full = false) {
       ${full && (mine || me?.is_mod) ? `<button class="act" data-act="delete" data-id="${p.id}">${icon("trash")}Delete</button>` : ""}
     </div></article>`;
 }
-const cards = (posts, m, none) => posts.map((p) => card(p, m)).join("") || `<div class="empty">${none}</div>`;
+const cards = (posts, m, none) => posts.filter((p) => !blocked.has(p.author)).map((p) => card(p, m)).join("") || `<div class="empty">${none}</div>`;
 
 async function feed(name) {
   let info = null, mineList = [];
@@ -152,18 +154,19 @@ const warning = (name, allowed, anon) => anon
 async function postPage(id) {
   const [one, coms, ownRows, m] = await Promise.all([
     db.from("feed").select("*").eq("id", id).maybeSingle(),
-    db.from("comments").select("*, profiles(username)").eq("post_id", id).order("created_at").limit(500),
+    db.from("comments").select("*, profiles!comments_author_fkey(username)").eq("post_id", id).order("created_at").limit(500),
     me ? db.from("anon_comments").select("comment_id") : { data: [] },
     marks([{ id }]),
   ]);
   const p = ok(one);
   if (!p) return '<div class="empty">This post is not available.</div>';
   const list = ok(coms), own = new Set(ok(ownRows).map((x) => x.comment_id));
-  const thread = (parent) => list.filter((c) => c.parent_id === parent).map((c) => {
+  const thread = (parent) => list.filter((c) => c.parent_id === parent && !blocked.has(c.author)).map((c) => {
     const name = c.profiles?.username, mine = me && (c.author === me.id || own.has(c.id));
     return `<div class="thread"><div class="row">${avatar(name)}<div class="mute"><b>${who(name)}</b>${mine && !name ? " (you)" : ""} · ${ago(c.created_at)}</div></div>
       <p>${esc(c.body)}</p>${frame(c.image_url)}
       <button data-act="reply" data-id="${c.id}" data-name="${esc(name || "Anonymous")}">Reply</button>
+      ${me && !mine ? `<button data-act="reportcomment" data-id="${c.id}">Report</button>` : ""}
       ${mine || me?.is_mod ? `<button data-act="uncomment" data-id="${c.id}">Delete</button>` : ""}
       ${thread(c.id)}</div>`;
   }).join("");
@@ -230,6 +233,7 @@ async function profile() {
       <div class="mute">${named.reduce((n, p) => n + p.score, 0)} Tally</div></div><button data-act="logout">Log out</button></div>
     <form id="bio" class="pad stack"><textarea name="bio" rows="2" maxlength="200" placeholder="Add a short bio" aria-label="Bio">${esc(mine.bio)}</textarea>
       <div class="row"><button class="solid">Save bio</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></form>
+    ${me.is_mod ? `<div class="pad"><a class="pill solid wide" href="#/mod">${icon("shield")}Moderator tools</a></div>` : ""}
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
     ${hidden.length ? `<h2 class="pad">Your anonymous posts (only you see this list)</h2>${cards(hidden, m, "")}` : ""}
     <h2 class="pad">Saved</h2>${cards(kept, m, "Nothing saved yet.")}`;
@@ -249,8 +253,20 @@ async function userPage(name) {
   return `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div><div class="banner"></div>
     <div class="pad"><div class="row">${avatar(u.username)}<div><h1>u/${esc(u.username)}</h1>
       <div class="mute">${posts.reduce((n, x) => n + x.score, 0)} Tally · joined ${new Date(u.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}</div></div></div>
-      ${u.bio ? `<p>${esc(u.bio)}</p>` : ""}</div>
+      ${u.bio ? `<p>${esc(u.bio)}</p>` : ""}
+      ${me && me.id !== u.id ? `<button data-act="block" data-name="${u.id}" class="${blocked.has(u.id) ? "on" : ""}">${blocked.has(u.id) ? "Unblock" : "Block"}</button>` : ""}</div>
     <div class="tabs">${["Posts", "Comments"].map((t) => `<button data-act="utab" data-v="${t}" class="${t === utab ? "on" : ""}">${t}</button>`).join("")}</div>${list}`;
+}
+
+async function modPage() {
+  if (!me?.is_mod) return '<div class="empty">Moderators only.</div>';
+  const [q, b] = await Promise.all([db.rpc("mod_queue"), db.rpc("mod_bans")]);
+  const items = ok(q), bans = ok(b);
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Moderator tools</b></div>
+    ${items.map((x) => `<div class="pad"><div class="mute">${x.kind === "post" ? "Post" : "Comment"} by ${x.username ? "u/" + esc(x.username) : "Anonymous"} · ${x.total} ${x.total == 1 ? "report" : "reports"}: ${esc(x.reasons)}${x.hidden ? " · hidden" : ""}</div>
+      <p>${esc(x.content)}</p>${frame(x.image_url)}
+      <div class="row"><a class="pill" href="#/post/${x.post_id}">View</a>${[["keep", "Keep"], ["remove", "Remove"], ["ban", "Remove + ban"]].map(([a, t]) => `<button data-act="mod" data-name="${x.kind}" data-id="${x.id}" data-v="${a}">${t}</button>`).join("")}</div></div>`).join("") || '<div class="empty">Nothing is waiting for review.</div>'}
+    <h2 class="pad">Banned accounts</h2>${bans.map((x) => `<div class="pad row"><span class="grow">${esc(x.label)} · ${ago(x.created_at)}</span><button data-act="unban" data-id="${x.id}">Unban</button></div>`).join("") || '<div class="pad mute">No one is banned.</div>'}`;
 }
 
 async function invitePage(code) {
@@ -325,6 +341,7 @@ async function render(refresh = false) {
     const html = await (needsLogin ? authPage("login")
       : page === "post" ? postPage(Number(arg)) : page === "c" ? feed(decodeURIComponent(arg))
       : page === "u" ? userPage(decodeURIComponent(arg)) : page === "invite" ? invitePage(arg)
+      : page === "mod" ? modPage()
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
@@ -425,6 +442,16 @@ async function shareLink(url) {
   return true;
 }
 
+/* ---------- Reporting ---------- */
+const REASONS = ["Spam", "Abuse or harassment", "Hate speech", "False information", "Something else"];
+function askReason(kind, id) {
+  closeSheet();
+  document.body.insertAdjacentHTML("beforeend", `<div id="sheet" data-act="closesheet"><div role="dialog" aria-label="Report"><b>Why are you reporting this ${kind}?</b>
+    ${REASONS.map((x) => `<button data-act="reason" data-name="${kind}" data-id="${id}" data-v="${x}">${x}</button>`).join("")}<button data-act="closesheet">Cancel</button></div></div>`);
+}
+const closeSheet = () => $("#sheet")?.remove();
+addEventListener("hashchange", closeSheet);
+
 /* ---------- Events ---------- */
 // The main community can't also be a tag, and invite-only posts can't be tagged elsewhere
 function syncTags() {
@@ -497,6 +524,7 @@ document.addEventListener("click", async (e) => {
   try {
     if (!["closetoast", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
+    if (act === "closesheet") { if (e.target === b) closeSheet(); return; }
     if (act === "retry") return render();
     if (act === "back") return history.length > 1 ? history.back() : (location.hash = "#/");
     if (act === "sort") { sort = v; return render(); }
@@ -529,7 +557,7 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "close") return navigated ? history.back() : (location.hash = "#/");
     if (act === "utab") { utab = v; return render(); }
-    if (act === "logout") { ok(await db.auth.signOut()); me = null; outbox = []; forget(); store.set("tatah_me", null); location.hash = "#/"; return; }
+    if (act === "logout") { ok(await db.auth.signOut()); me = null; blocked = new Set(); outbox = []; forget(); store.set("tatah_me", null); location.hash = "#/"; return; }
     if (act === "resend") return send(outbox.find((o) => o.key === id));
     if (act === "discard") {
       const o = outbox.find((x) => x.key === id);
@@ -613,10 +641,35 @@ document.addEventListener("click", async (e) => {
       } catch (err) { show(on); throw err; }
       return;
     }
-    if (act === "report") {
-      const { error } = await db.from("reports").insert(key);
+    if (act === "report") return askReason("post", id);
+    if (act === "reportcomment") return askReason("comment", id);
+    if (act === "reason") {
+      closeSheet();
+      const table = name === "post" ? "reports" : "comment_reports";
+      const { error } = await db.from(table).insert({ [name + "_id"]: id, user_id: me.id, reason: v });
       if (error && error.code !== "23505") throw error;
-      return toast("Reported. Thank you.");
+      return toast(error ? "You already reported this." : "Reported. A moderator will look at it.");
+    }
+    if (act === "block") {
+      const on = blocked.has(name);
+      if (!on && !confirm("Block this user? You won't see their named posts and comments.")) return;
+      if (on) ok(await db.from("blocks").delete().match({ user_id: me.id, blocked: name }));
+      else ok(await db.from("blocks").insert({ user_id: me.id, blocked: name }));
+      on ? blocked.delete(name) : blocked.add(name);
+      forget();
+      return render(true);
+    }
+    if (act === "mod") {
+      if (v !== "keep" && !confirm(v === "ban" ? "Remove this and ban the account?" : "Remove this?")) return;
+      const images = ok(await db.rpc("mod_action", { p_kind: name, p_id: id, p_action: v }));
+      await removeImages(images || []).catch(console.error);
+      forget();
+      toast(v === "keep" ? "Kept and restored." : "Removed.");
+      return render(true);
+    }
+    if (act === "unban") {
+      ok(await db.rpc("mod_unban", { p_id: id }));
+      return render(true);
     }
     if (act === "delete") {
       if (!confirm("Delete this post?")) return;
@@ -747,6 +800,8 @@ async function loadMe() {
   const fetchMe = async () => { me = ok(await db.from("profiles").select("*").eq("id", id).maybeSingle()); store.set("tatah_me", me); };
   if (me?.id === id) fetchMe().catch(console.error); // use the saved name now, check it quietly
   else await fetchMe();
+  const { data: rows } = await db.from("blocks").select("blocked");
+  blocked = new Set((rows || []).map((x) => x.blocked));
 }
 
 addEventListener("hashchange", (e) => {
