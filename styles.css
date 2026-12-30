@@ -169,3 +169,23 @@ dialog.confirm button{flex:1;padding:12px;font-size:14px}
 .meta .live{margin:0}
 .views{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--mute);white-space:nowrap}
 .views .i{width:15px;height:15px}
+
+/* polls */
+.pollbox{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.pollbox .choice{width:100%;padding:11px;font-size:14px;white-space:normal;background:none;border:1px solid var(--accent);color:var(--accent)}
+.result{position:relative;display:flex;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;overflow:hidden;background:var(--soft);font-size:14px}
+.result i{position:absolute;inset:0 auto 0 0;background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.result span,.result b{position:relative;overflow-wrap:anywhere}
+.result.mine{font-weight:700}
+#pollfields{margin-bottom:8px}
+.tools{overflow-x:auto}
+.tools{gap:4px;padding-left:8px;padding-right:8px}
+.tools .tool{padding:8px;font-size:12px;gap:4px}
+.tools .tool .i{width:16px;height:16px}
+
+/* notifications */
+#bell{position:relative;flex:none;display:grid;place-items:center;width:34px;height:34px}
+#bell .i{width:23px;height:23px}
+#badge{position:absolute;top:0;right:0;min-width:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--bg);font-size:11px;line-height:17px;text-align:center}
+.pad.new{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.at{color:var(--accent);font-weight:600}

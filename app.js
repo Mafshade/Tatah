@@ -29,11 +29,14 @@ const paths = {
   shield: '<path d="M12 3l8 3v6c0 4.500-3.500 8-8 9-4.500-1-8-4.500-8-9V6z"/>',
   chart: '<path d="M5 20V11M12 20V4M19 20v-6"/>',
   eye: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  poll: '<path d="M4 6h10M4 12h16M4 18h7"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
 const shapes = new Map(); // remembered photo shapes, so the page doesn't jump while they load
 document.addEventListener("load", (e) => { const i = e.target; if (i.tagName === "IMG" && i.naturalWidth) shapes.set(i.getAttribute("src"), `${i.naturalWidth}/${i.naturalHeight}`); }, true);
+const mentions = (text) => esc(text).replace(/(^|\s)@([A-Za-z0-9_]{3,20})/g, '$1<a class="at" href="#/u/$2">@$2</a>');
 const frame = (url) => url ? `<div class="photo"><img src="${esc(url)}" alt="Attached photo" ${shapes.has(url) ? `style="aspect-ratio:${shapes.get(url)}"` : ""} decoding="async"></div>` : "";
 // Swap in new content but reuse photos already on screen (no flashing)
 function swap(box, content) {
@@ -96,16 +99,30 @@ const communities = async () => [...(commList ??= ok(await db.from("community_li
 const joined = async () => (me ? ok(await db.from("memberships").select("community").eq("user_id", me.id)).map((x) => x.community) : []);
 
 /* ---------- Views ---------- */
+// Poll results show only after you've voted, so they don't sway the choice
+let myPolls = store.get("tatah_polls") || {};
+function pollInner(p, choice = myPolls[p.id]) {
+  const counts = p.poll_counts, total = counts.reduce((a, b) => a + b, 0);
+  const votes = `${total} ${total === 1 ? "vote" : "votes"}`;
+  if (choice == null) return p.poll_options.map((o, i) => `<button class="choice" data-act="pollvote" data-id="${p.id}" data-v="${i}">${esc(o)}</button>`).join("") + `<div class="mute">${votes} · Tap to vote, no account needed</div>`;
+  return p.poll_options.map((o, i) => {
+    const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+    return `<div class="result ${i === choice ? "mine" : ""}"><i style="width:${pct}%"></i><span>${esc(o)}${i === choice ? " ✓" : ""}</span><b>${pct}%</b></div>`;
+  }).join("") + `<div class="row"><span class="mute grow">${votes} · Opinion poll, not a scientific survey</span><button data-act="share" data-id="${p.id}">${icon("share")}Share poll</button></div>`;
+}
+const pollBox = (p) => p.poll_options?.length ? `<div class="pollbox" data-poll="${p.id}">${pollInner(p)}</div>` : "";
+
 function card(p, m, full = false) {
   const v = m.votes[p.id];
   const mine = me && (p.author === me.id || m.own.has(p.id));
-  const body = p.body ? `<p class="${full ? "" : "clamp mute"}">${esc(p.body)}</p>` : "";
+  const body = p.body ? `<p class="${full ? "" : "clamp mute"}">${full ? mentions(p.body) : esc(p.body)}</p>` : "";
   const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url)}`;
   known.set(p.id, { p, m });
   return `<article data-post="${p.id}">
     <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="#/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
       <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
     ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
+    ${pollBox(p)}
     <div class="row meta"><span class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</span><span class="views" data-views="${p.id}">${icon("eye")}<span class="n">${p.view_count || 0}</span> ${p.view_count == 1 ? "view" : "views"}</span></div>
     <div class="actions">
       <button class="act like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like">${icon("heart")}<span class="n">${p.like_count || 0}</span></button>
@@ -166,7 +183,7 @@ async function postPage(id) {
   const thread = (parent) => list.filter((c) => c.parent_id === parent && !blocked.has(c.author)).map((c) => {
     const name = c.profiles?.username, mine = me && (c.author === me.id || own.has(c.id));
     return `<div class="thread"><div class="row">${avatar(name)}<div class="mute"><b>${who(name)}</b>${mine && !name ? " (you)" : ""} · ${ago(c.created_at)}</div></div>
-      <p>${esc(c.body)}</p>${frame(c.image_url)}
+      <p>${mentions(c.body)}</p>${frame(c.image_url)}
       <button data-act="reply" data-id="${c.id}" data-name="${esc(name || "Anonymous")}">Reply</button>
       ${me && !mine ? `<button data-act="reportcomment" data-id="${c.id}">Report</button>` : ""}
       ${mine || me?.is_mod ? `<button data-act="uncomment" data-id="${c.id}">Delete</button>` : ""}
@@ -198,9 +215,14 @@ async function composer() {
       <select name="community" aria-label="Community">${all.map((c) => `<option ${c.name === from ? "selected" : ""} data-private="${c.private ? 1 : ""}" value="${esc(c.name)}">t/${esc(c.name)}</option>`).join("")}</select>
       <div class="tags" aria-label="Also tag up to 2 communities"><span class="mute">Also in:</span>${all.filter((c) => !c.private).map((c) => `<button type="button" class="tag" data-act="tag" data-name="${esc(c.name)}" aria-pressed="false">t/${esc(c.name)}</button>`).join("")}</div>
       <textarea name="text" maxlength="5000" placeholder="What's happening?" aria-label="Post text"></textarea>
+      <div id="pollfields" class="stack" hidden>
+        <input name="option" maxlength="60" placeholder="Option 1" aria-label="Option 1">
+        <input name="option" maxlength="60" placeholder="Option 2" aria-label="Option 2">
+        <button type="button" data-act="addoption">${icon("plus")}Add option</button></div>
       <div id="preview"></div></div></div>
     <div class="row tools">
       <label class="pill tool">${icon("image")}Photo<input type="file" accept="image/*" hidden></label>
+      <button type="button" class="tool" data-act="toggle" data-name="poll" aria-pressed="false">${icon("poll")}Poll</button>
       <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">${icon("mask")}Anonymous</button>
       <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">${icon("comment")}Anon replies</button>
       <span class="grow"></span><span class="mute" id="count"></span>
@@ -291,6 +313,27 @@ async function statsPage() {
     <p class="pad mute">${x.since ? "Counting since " + new Date(x.since).toLocaleDateString() + "." : "Counting starts with the next visit."} A visitor is one device or browser. A visit starts again after 30 minutes away.</p>`;
 }
 
+const ALERTS = { reply: "replied to your comment", comment: "commented on your post", mention: "mentioned you" };
+async function alertsPage() {
+  const list = ok(await db.from("notifications").select("*, posts(title), comments(body)").order("created_at", { ascending: false }).limit(50));
+  if (list.some((n) => !n.is_read)) db.from("notifications").update({ is_read: true }).eq("is_read", false).lte("id", Math.max(...list.map((n) => n.id))).then(unread);
+  return `<div class="tabs"><button data-act="close">${icon("back")}Back</button><b>Notifications</b></div>
+    ${list.filter((n) => n.posts).map((n) => `<a href="#/post/${n.post_id}"><div class="pad row ${n.is_read ? "" : "new"}">${avatar(n.actor)}<div class="grow">
+      <div><b>${n.actor ? "u/" + esc(n.actor) : "Someone anonymous"}</b> ${ALERTS[n.kind]}</div>
+      <div class="mute clamp">${esc(n.comments?.body || n.posts.title)}</div><div class="mute">${ago(n.created_at)}</div></div></div></a>`).join("")
+    || '<div class="empty">Nothing yet. You\'ll see replies, comments on your posts and @mentions here.</div>'}`;
+}
+// The number on the bell
+async function unread() {
+  const badge = $("#badge");
+  $("#bell").hidden = !me;
+  if (!me || !db) return (badge.hidden = true);
+  const { count, error } = await db.from("notifications").select("id", { count: "exact", head: true }).eq("is_read", false);
+  if (error) return console.error(error);
+  badge.textContent = count > 9 ? "9+" : count;
+  badge.hidden = !count;
+}
+
 async function invitePage(code) {
   const room = ok(await db.rpc("invite_info", { p_code: code }))?.[0];
   if (!room) return '<div class="empty">This invite link is no longer valid.</div>';
@@ -338,6 +381,7 @@ function paint(html, page) {
   place();
   const tab = { "": "#/", c: "#/communities", communities: "#/communities", newcommunity: "#/communities", submit: "#/submit", profile: "#/profile" }[route()[1] ?? ""];
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("here", a.getAttribute("href") === tab));
+  $("#bell").hidden = !me;
   $("#account").textContent = me ? me.username : "Log in";
   $("#account").href = me ? "#/profile" : "#/login";
 }
@@ -345,7 +389,7 @@ function paint(html, page) {
 async function render(refresh = false) {
   const mine = ++turn;
   const [, page = "", arg = ""] = route();
-  const needsLogin = ["submit", "profile", "newcommunity", "stats"].includes(page) && !me;
+  const needsLogin = ["submit", "profile", "newcommunity", "stats", "alerts"].includes(page) && !me;
   const isForm = needsLogin || ["submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
   const moved = shownRoute !== location.hash;
   if (isForm && !moved && refresh) return;
@@ -358,6 +402,7 @@ async function render(refresh = false) {
     if (moved) scrollTo(0, goingBack ? positions.get(location.hash) ?? 0 : 0);
   }
   shownRoute = location.hash;
+  if (moved && db) unread();
   try {
     if (!needsLogin && !["login", "signup", "forgot", "newpassword"].includes(page)) await dbReady;
     const html = await (needsLogin ? authPage("login")
@@ -365,6 +410,7 @@ async function render(refresh = false) {
       : page === "u" ? userPage(decodeURIComponent(arg)) : page === "invite" ? invitePage(arg)
       : page === "mod" ? modPage()
       : page === "stats" ? statsPage()
+      : page === "alerts" ? alertsPage()
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
@@ -496,6 +542,7 @@ if (!visitor) store.set("tatah_visitor", (visitor = crypto.randomUUID()));
 async function beat() {
   if (document.hidden) return;
   await dbReady;
+  unread();
   const { error } = await db.rpc("track", { p_visitor: visitor });
   if (error) console.error(error);
 }
@@ -602,7 +649,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
-    if (!["closetoast", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
+    if (!["closetoast", "addoption", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "closesheet") { if (e.target === b) closeSheet(); return; }
     if (act === "retry") return render();
@@ -610,6 +657,12 @@ document.addEventListener("click", async (e) => {
     if (act === "sort") { sort = v; return render(); }
     if (act === "clearsearch") { term = ""; $("#search input").value = ""; return render(); }
     if (act === "nophoto") return clearPhoto();
+    if (act === "addoption") {
+      const n = $("#pollfields").querySelectorAll("input").length + 1;
+      b.insertAdjacentHTML("beforebegin", `<input name="option" maxlength="60" placeholder="Option ${n}" aria-label="Option ${n}">`);
+      if (n >= 4) b.hidden = true;
+      return b.previousElementSibling.focus();
+    }
     if (act === "openform" || act === "closeform") {
       const open = act === "openform", form = $("#" + name);
       if (!open) form.reset();
@@ -627,6 +680,11 @@ document.addEventListener("click", async (e) => {
       const on = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", on);
       b.classList.toggle("on", on);
+      if (name === "poll") {
+        $("#pollfields").hidden = !on;
+        $("#new textarea").placeholder = on ? "Ask a question" : "What's happening?";
+        if (on) $("#pollfields input").focus();
+      }
       const w = $("#warn");
       if (w && b.closest("#comment")) w.textContent = warning(me.username, !!w.dataset.allowed, on);
       return place();
@@ -651,6 +709,22 @@ document.addEventListener("click", async (e) => {
       outbox = outbox.filter((x) => x !== o);
       drawOutbox();
       return await removeImages([o.image]);
+    }
+    if (act === "pollvote") {
+      const box = b.closest(".pollbox");
+      if (box.dataset.busy) return;
+      box.dataset.busy = "1";
+      try {
+        const res = ok(await db.rpc("vote_poll", { p_visitor: visitor, p_post: id, p_choice: Number(v) }));
+        myPolls[id] = res.choice;
+        store.set("tatah_polls", myPolls);
+        const post = known.get(id)?.p;
+        if (post) {
+          post.poll_counts = res.counts;
+          patch((root) => root.querySelectorAll(`[data-poll="${id}"]`).forEach((x) => (x.innerHTML = pollInner(post))));
+        }
+      } finally { delete box.dataset.busy; }
+      return;
     }
     if (!me) { location.hash = "#/login"; return; }
     if (act === "reply") {
@@ -838,7 +912,13 @@ document.addEventListener("submit", async (e) => {
       let title = text.split("\n")[0];
       if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
       const community = f.get("community"), tags = [...form.querySelectorAll(".tag[aria-pressed=true]")].map((x) => x.dataset.name), anon = pressed($("[data-name=anon]", form));
-      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags } });
+      let poll = null;
+      if (pressed($("[data-name=poll]", form))) {
+        poll = f.getAll("option").map((o) => o.trim()).filter(Boolean);
+        if (poll.length < 2) return toast("Add at least 2 options.", true);
+        if (new Set(poll.map((o) => o.toLowerCase())).size < poll.length) return toast("Poll options must be different.", true);
+      }
+      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags, p_poll: poll } });
       sort = "New"; term = "";
       location.replace("#/");
     } else {

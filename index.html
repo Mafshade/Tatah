@@ -9,17 +9,18 @@
 <meta property="og:site_name" content="Tatah">
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm">
 <link rel="preconnect" href="https://hvpvftiamhjlarmyjmbn.supabase.co" crossorigin>
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
 <header>
   <a class="logo" href="#/"><span>T</span>tatah</a>
   <form id="search"><input name="q" type="search" placeholder="Search Tatah" aria-label="Search Tatah"></form>
+  <a id="bell" href="#/alerts" aria-label="Notifications" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><b id="badge" hidden></b></a>
   <a class="pill solid" id="account" href="#/login">Log in</a>
 </header>
 <main id="app"><div class="bone"></div><div class="bone"></div><div class="bone"></div></main>
 <nav><a href="#/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a><a href="#/communities"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3.500 2.700-5.500 6-5.500s6 2 6 5.500M16 5.500a3 3 0 0 1 0 5.500M18 14c2 .8 3 2.500 3 5"/></svg><span>Communities</span></a><a href="#/submit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Post</span></a><a href="#/profile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.500-6.500 8-6.500s8 2.500 8 6.500"/></svg><span>Profile</span></a></nav>
 <div id="toast" role="alert" hidden></div>
-<script type="module" src="app.js?v=10"></script>
+<script type="module" src="app.js?v=12"></script>
 </body>
 </html>

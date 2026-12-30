@@ -21,12 +21,17 @@ export default async function middleware(request) {
   try {
     if (kind === "p" && /^\d+$/.test(value)) {
       target = `/#/post/${value}`;
-      const p = await api(`feed?id=eq.${value}&select=title,body,image_url,community,username,comment_count,talking`);
+      const p = await api(`feed?id=eq.${value}&select=title,body,image_url,community,username,comment_count,talking,poll_options,poll_counts`);
       if (p) {
         title = clip(p.title, 90);
         const facts = `t/${p.community} · ${p.username ? "u/" + p.username : "Anonymous"} · ${p.comment_count} comments · ${p.talking} talking now`;
         text = clip([p.body, facts].filter(Boolean).join(" | "), 200);
         image = p.image_url || "";
+        if (p.poll_options) {
+          const votes = p.poll_counts.reduce((x, y) => x + y, 0);
+          title = clip("Poll: " + p.title, 90);
+          text = clip(`Tap to vote: ${p.poll_options.join(" or ")} · ${votes} ${votes === 1 ? "vote" : "votes"} so far. No account needed.`, 200);
+        }
       }
     } else if (kind === "i" && /^[a-f0-9]{32}$/.test(value)) {
       target = `/#/invite/${value}`;
