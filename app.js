@@ -40,7 +40,11 @@ const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">
 const shapes = new Map(); // remembered photo shapes, so the page doesn't jump while they load
 document.addEventListener("load", (e) => { const i = e.target; if (i.tagName === "IMG" && i.naturalWidth) shapes.set(i.getAttribute("src"), `${i.naturalWidth}/${i.naturalHeight}`); }, true);
 const mentions = (text) => esc(text).replace(/(^|\s)@([A-Za-z0-9_]{3,20})/g, '$1<a class="at" href="#/u/$2">@$2</a>');
-const frame = (url) => url ? `<div class="photo"><img src="${esc(url)}" alt="Attached photo" ${shapes.has(url) ? `style="aspect-ratio:${shapes.get(url)}"` : ""} decoding="async"></div>` : "";
+// Readable post addresses, e.g. /p/12/who-wins-tonight (the number keeps each one unique)
+const slug = (t) => String(t ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "");
+const postUrl = (p) => `/p/${p.id}${slug(p.title) ? "/" + slug(p.title) : ""}`;
+const here = () => location.pathname + location.hash;
+const frame = (url, alt = "Attached photo") => url ? `<div class="photo"><img src="${esc(url)}" alt="${esc(alt)}" ${shapes.has(url) ? `style="aspect-ratio:${shapes.get(url)}"` : ""} decoding="async"></div>` : "";
 // Swap in new content but reuse photos already on screen (no flashing)
 function swap(box, content) {
   const old = new Map([...box.querySelectorAll(".photo img")].map((i) => [i.getAttribute("src"), i]));
@@ -150,19 +154,19 @@ function card(p, m, full = false) {
   const v = m.votes[p.id];
   const mine = me && (p.author === me.id || m.own.has(p.id));
   const body = p.body ? `<p class="${full ? "" : "clamp mute"}">${full ? mentions(p.body) : esc(p.body)}</p>` : "";
-  const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url)}`;
+  const inner = `<h2>${esc(p.title)}</h2>${body}${frame(p.image_url, p.title)}`;
   known.set(p.id, { p, m });
   return `<article data-post="${p.id}">
-    <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="#/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
+    <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
       <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.edited_at ? " · edited" : ""}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
     ${badge(p)}
-    ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
+    ${full ? inner : `<a href="${postUrl(p)}">${inner}</a>`}
     ${pollBox(p)}
     <div class="row meta"><span class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</span><span class="views" data-views="${p.id}">${icon("eye")}<span class="n">${p.view_count || 0}</span> ${p.view_count == 1 ? "view" : "views"}</span></div>
     <div class="actions">
       <button class="act like ${m.liked.has(p.id) ? "on" : ""}" data-act="like" data-id="${p.id}" aria-label="Like">${icon("heart")}<span class="n">${p.like_count || 0}</span></button>
       <span class="vote"><button class="act ${v === 1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="1" aria-label="Upvote">${icon("up")}</button><b class="score">${p.score}</b><button class="act ${v === -1 ? "on" : ""}" data-act="vote" data-id="${p.id}" data-v="-1" aria-label="Downvote">${icon("down")}</button></span>
-      ${full ? `<button class="act" data-act="close" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="act" href="#/post/${p.id}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
+      ${full ? `<button class="act" data-act="close" aria-label="Close comments">${icon("comment")}${p.comment_count}</button>` : `<a class="act" href="${postUrl(p)}" aria-label="Open comments">${icon("comment")}${p.comment_count}</a>`}
       <button class="act" data-act="share" data-id="${p.id}">${icon("share")}Share <span class="n">${p.share_count || 0}</span></button>
       <button class="act save ${m.saved.has(p.id) ? "on" : ""}" data-act="save" data-id="${p.id}">${icon("bookmark")}<span class="label">${m.saved.has(p.id) ? "Saved" : "Save"}</span></button>
       ${full && me && !mine ? `<button class="act" data-act="report" data-id="${p.id}">${icon("flag")}Report</button>` : ""}
@@ -198,7 +202,7 @@ async function feed(name) {
   const tabs = ["Hot", "New", "Top", ...(me && !name ? ["Joined"] : [])];
   return `${head}<div class="tabs">${tabs.map((s) => `<button data-act="sort" data-v="${s}" class="${s === sort ? "on" : ""}">${s}</button>`).join("")}
     ${term ? `<button data-act="clearsearch">✕ ${esc(term)}</button>` : ""}</div>
-    ${rooms.length ? `<div class="rooms">${rooms.map((x) => `<a href="#/post/${x.id}">${badge(x)}<b class="clamp">${esc(x.title)}</b><span class="mute">t/${esc(x.community)}</span></a>`).join("")}</div>` : ""}
+    ${rooms.length ? `<div class="rooms">${rooms.map((x) => `<a href="${postUrl(x)}">${badge(x)}<b class="clamp">${esc(x.title)}</b><span class="mute">t/${esc(x.community)}</span></a>`).join("")}</div>` : ""}
     <div id="outbox"></div>
     ${cards(posts, m, sort === "Joined" ? "Join a community to fill this feed." : "No posts yet. Be the first to say something.")}`;
 }
@@ -411,7 +415,7 @@ async function invitePage(code) {
 async function communityList() {
   const [all, mineList] = await Promise.all([communities(), joined()]);
   return `<div class="pad row"><h1 class="grow">Communities</h1><a class="pill solid" href="#/newcommunity">${icon("plus")}Create</a></div>
-    ${all.map((c) => `<div class="pad row">${avatar(c.name)}<a class="grow" href="#/c/${esc(c.name)}"><b>t/${esc(c.name)}</b>
+    ${all.map((c) => `<div class="pad row">${avatar(c.name)}<a class="grow" href="/c/${esc(c.name)}"><b>t/${esc(c.name)}</b>
       <div class="mute">${c.members} ${c.members == 1 ? "member" : "members"}${c.private ? " · Invite only" : ""}${c.description ? " · " + esc(c.description) : ""}</div></a>
       <button data-act="join" data-name="${esc(c.name)}" class="${mineList.includes(c.name) ? "on" : "solid"}" data-private="${c.private ? 1 : ""}">${mineList.includes(c.name) ? "Joined" : "Join"}</button></div>`).join("")}`;
 }
@@ -424,7 +428,11 @@ const newCommunity = () => `<form id="community" class="pad stack" novalidate><h
   <p class="formerror" role="alert"></p><button class="solid wide">Create community</button></form>`;
 
 /* ---------- Router ---------- */
-const route = () => location.hash.startsWith("#/") ? location.hash.split("/") : [];
+function route() {
+  if (location.hash.startsWith("#/")) return location.hash.split("/");
+  const [, kind, value] = location.pathname.split("/");
+  return kind === "p" && /^\d+$/.test(value) ? ["#", "post", value] : kind === "c" && value ? ["#", "c", value] : [];
+}
 const skeleton = (page, id) => {
   const k = page === "post" && known.get(id);
   return (k ? `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div>${card(k.p, k.m, true)}` : "")
@@ -444,8 +452,10 @@ function paint(html, page) {
   syncTags();
   drawOutbox();
   tick();
+  const heading = page === "post" ? $("#content h2", app)?.textContent : page === "c" ? $("h1", app)?.textContent : "";
+  document.title = heading ? `${heading} · Tatah.Site` : "Tatah.Site";
   place();
-  const tab = { "": "#/", c: "#/communities", communities: "#/communities", newcommunity: "#/communities", submit: "#/submit", profile: "#/profile" }[route()[1] ?? ""];
+  const tab = { "": "/", c: "#/communities", communities: "#/communities", newcommunity: "#/communities", submit: "#/submit", profile: "#/profile" }[route()[1] ?? ""];
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("here", a.getAttribute("href") === tab));
   $("#bell").hidden = !me;
   $("#account").textContent = me ? me.username : "Log in";
@@ -457,17 +467,17 @@ async function render(refresh = false) {
   const [, page = "", arg = ""] = route();
   const needsLogin = ["submit", "edit", "profile", "newcommunity", "stats", "alerts"].includes(page) && !me;
   const isForm = needsLogin || ["edit", "submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
-  const moved = shownRoute !== location.hash;
+  const moved = shownRoute !== here();
   if (isForm && !moved && refresh) return;
-  const key = `${location.hash}|${sort}|${term}|${utab}`;
+  const key = `${here()}|${sort}|${term}|${utab}`;
   if (!isForm && (moved || !refresh)) {
     if (moved) painted = "";
     const goingBack = moved && history.state?.seen; // only pages already visited carry this mark
     history.replaceState({ seen: true }, "");
     paint(cache.get(key) ?? skeleton(page, Number(arg)), page);
-    if (moved) scrollTo(0, goingBack ? positions.get(location.hash) ?? 0 : 0);
+    if (moved) scrollTo(0, goingBack ? positions.get(here()) ?? 0 : 0);
   }
-  shownRoute = location.hash;
+  shownRoute = here();
   if (moved && db) unread();
   try {
     if (!needsLogin && !["login", "signup", "forgot", "newpassword"].includes(page)) await dbReady;
@@ -601,7 +611,6 @@ function askReason(kind, id) {
     ${REASONS.map((x) => `<button data-act="reason" data-name="${kind}" data-id="${id}" data-v="${x}">${x}</button>`).join("")}<button data-act="closesheet">Cancel</button></div></div>`);
 }
 const closeSheet = () => $("#sheet")?.remove();
-addEventListener("hashchange", closeSheet);
 
 /* ---------- Visitors and views ---------- */
 let visitor = store.get("tatah_visitor");
@@ -663,7 +672,7 @@ function drawCard(p) {
   };
   g.fillStyle = "#fff"; g.fillRect(0, 0, 1080, 1920);
   g.fillStyle = "#d93a00"; g.fillRect(0, 0, 1080, 200);
-  g.fillStyle = "#fff"; g.font = "bold 72px system-ui,sans-serif"; g.fillText("tatah.site", 80, 128);
+  g.fillStyle = "#fff"; g.font = "bold 72px system-ui,sans-serif"; g.fillText("Tatah.Site", 80, 128);
   g.fillStyle = "#0f1a1c"; g.font = "bold 64px system-ui,sans-serif";
   let y = wrap(p.title, 80, 340, 920, 80, 4) + 50;
   const total = p.poll_counts.reduce((a, b) => a + b, 0);
@@ -834,7 +843,7 @@ document.addEventListener("click", async (e) => {
       return (b.textContent = show ? "Hide password" : "Show password");
     }
     if (act === "share") {
-      if (!(await shareLink(`${location.origin}/p/${id}`)) || !me) return;
+      if (!(await shareLink(`${location.origin}${postUrl(known.get(id)?.p ?? { id })}`)) || !me) return;
       const { error } = await db.from("shares").insert({ post_id: id, user_id: me.id });
       if (error) { if (error.code === "23505") return; throw error; } // each person counts once
       return patch((root) => root.querySelectorAll(`[data-act=share][data-id="${id}"] .n`).forEach((x) => (x.textContent = Number(x.textContent) + 1)));
@@ -1118,7 +1127,7 @@ document.addEventListener("submit", async (e) => {
   if (form.id === "search") {
     term = f.get("q").trim();
     document.activeElement.blur();
-    if (location.hash === "#/") render(); else location.hash = "#/";
+    if (!route()[1]) render(); else location.hash = "#/";
     return;
   }
   if (form.dataset.busy) return; // stops double posting
@@ -1182,24 +1191,36 @@ async function loadMe() {
   blocked = new Set((rows || []).map((x) => x.blocked));
 }
 
-addEventListener("hashchange", (e) => {
-  if (location.pathname.startsWith("/p/") && !location.hash.startsWith("#/post/")) history.replaceState(history.state, "", "/" + location.hash);
+let lastUrl = location.href;
+function arrived() {
+  if (location.href === lastUrl) return;
+  const from = new URL(lastUrl);
+  if (/^\/[pc]\//.test(location.pathname) && location.hash.startsWith("#/")) history.replaceState(history.state, "", "/" + location.hash);
+  lastUrl = location.href;
   navigated = true;
-  positions.set(new URL(e.oldURL).hash, scrollY);
-  if (!location.hash.startsWith("#/u/")) utab = "Posts";
-  const c = e.oldURL.split("#/c/")[1];
+  positions.set(from.pathname + from.hash, scrollY);
+  const c = from.pathname.split("/c/")[1];
   if (location.hash === "#/submit") sessionStorage.setItem("from", c ? decodeURIComponent(c) : "");
+  if (!location.hash.startsWith("#/u/")) utab = "Posts";
+  closeSheet();
   render();
+}
+addEventListener("hashchange", arrived);
+addEventListener("popstate", arrived);
+// Post and community links move inside the app without reloading
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[href]"), href = a?.getAttribute("href");
+  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target || !/^\/($|p\/|c\/)/.test(href) || e.target.closest("[data-act]")) return;
+  e.preventDefault();
+  if (href !== here()) history.pushState(null, "", href);
+  arrived();
 });
 
-// A shared link like /p/12 opens that post and keeps its clean address
-const direct = location.pathname.match(/^\/p\/(\d+)$/)?.[1];
-if (direct && !location.hash) history.replaceState(null, "", `${location.pathname}#/post/${direct}`);
 // Show the last home page at once while the connection starts
 me = store.get("tatah_me");
 const saved = store.get("tatah_home");
-if (saved && saved.user === (me?.id ?? null)) cache.set("|Hot||Posts", saved.html).set("#/|Hot||Posts", saved.html);
-if (["", "#/"].includes(location.hash) && saved) paint(cache.get(`${location.hash}|Hot||Posts`) ?? app.innerHTML, "");
+if (saved && saved.user === (me?.id ?? null)) cache.set("/|Hot||Posts", saved.html).set("/#/|Hot||Posts", saved.html);
+if (!route()[1] && saved) paint(saved.html, "");
 
 try {
   const linkError = new URLSearchParams(location.hash.slice(1)).get("error_description");
