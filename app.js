@@ -475,7 +475,7 @@ async function render(refresh = false) {
     const goingBack = moved && history.state?.seen; // only pages already visited carry this mark
     history.replaceState({ seen: true }, "");
     paint(cache.get(key) ?? skeleton(page, Number(arg)), page);
-    if (moved) scrollTo(0, goingBack ? positions.get(here()) ?? 0 : 0);
+    if (moved) app.scrollTop = goingBack ? positions.get(here()) ?? 0 : 0;
   }
   shownRoute = here();
   if (moved && db) unread();
@@ -495,7 +495,7 @@ async function render(refresh = false) {
     if (!isForm) cache.set(key, html);
     if (!page && sort === "Hot" && !term) store.set("tatah_home", { user: me?.id ?? null, html });
     paint(html, page);
-    if (isForm) scrollTo(0, 0);
+    if (isForm) app.scrollTop = 0;
   } catch (e) {
     if (mine !== turn) return;
     fail(e);
@@ -781,7 +781,11 @@ function place() {
 }
 vv?.addEventListener("resize", place);
 vv?.addEventListener("scroll", place);
-addEventListener("scroll", place, { passive: true });
+app.addEventListener("scroll", place, { passive: true });
+// iPhones can leave the screen shifted after the keyboard closes, so settle it back
+document.addEventListener("focusout", () => setTimeout(() => {
+  if (!document.activeElement?.matches("input, textarea, select")) window.scrollTo(0, 0);
+}, 100));
 for (const type of ["focusin", "focusout", "input"]) document.addEventListener(type, () => { requestAnimationFrame(place); setTimeout(place, 350); });
 // Tapping a button in the bar must not close the keyboard
 for (const type of ["pointerdown", "mousedown"]) document.addEventListener(type, (e) => {
@@ -1198,7 +1202,7 @@ function arrived() {
   if (/^\/[pc]\//.test(location.pathname) && location.hash.startsWith("#/")) history.replaceState(history.state, "", "/" + location.hash);
   lastUrl = location.href;
   navigated = true;
-  positions.set(from.pathname + from.hash, scrollY);
+  positions.set(from.pathname + from.hash, app.scrollTop);
   const c = from.pathname.split("/c/")[1];
   if (location.hash === "#/submit") sessionStorage.setItem("from", c ? decodeURIComponent(c) : "");
   if (!location.hash.startsWith("#/u/")) utab = "Posts";
