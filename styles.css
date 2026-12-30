@@ -189,3 +189,17 @@ dialog.confirm button{flex:1;padding:12px;font-size:14px}
 #badge{position:absolute;top:0;right:0;min-width:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--bg);font-size:11px;line-height:17px;text-align:center}
 .pad.new{background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .at{color:var(--accent);font-weight:600}
+
+/* rooms, ranks */
+.event{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 10px;border-radius:12px;background:var(--soft);font-size:13px}
+.event span{color:var(--mute);font-size:12px}
+.event.on{background:var(--accent);color:var(--bg)}
+.event.on span{color:var(--bg)}
+.rooms{display:flex;gap:8px;overflow-x:auto;padding:10px 12px;border-bottom:1px solid var(--line)}
+.rooms a{flex:0 0 230px;display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid var(--line);border-radius:14px}
+.rooms .event{margin:0}
+.rooms .event span{display:none}
+#eventfields{margin-bottom:8px}
+.rank{display:inline-flex;gap:4px;align-items:center;padding:3px 9px;border-radius:12px;font:700 12px system-ui,sans-serif;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);vertical-align:middle}
+.rank .i{width:14px;height:14px}
+.logo{font-size:16px}

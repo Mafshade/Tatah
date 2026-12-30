@@ -31,6 +31,9 @@ const paths = {
   eye: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   poll: '<path d="M4 6h10M4 12h16M4 18h7"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>',
+  edit: '<path d="M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (n) => `<svg class="i ${n}" viewBox="0 0 24 24" aria-hidden="true">${paths[n]}</svg>`;
@@ -108,9 +111,40 @@ function pollInner(p, choice = myPolls[p.id]) {
   return p.poll_options.map((o, i) => {
     const pct = total ? Math.round((counts[i] / total) * 100) : 0;
     return `<div class="result ${i === choice ? "mine" : ""}"><i style="width:${pct}%"></i><span>${esc(o)}${i === choice ? " ✓" : ""}</span><b>${pct}%</b></div>`;
-  }).join("") + `<div class="row"><span class="mute grow">${votes} · Opinion poll, not a scientific survey</span><button data-act="share" data-id="${p.id}">${icon("share")}Share poll</button></div>`;
+  }).join("") + `<div class="mute">${votes} · Opinion poll, not a scientific survey</div><div class="row"><button data-act="pollcard" data-id="${p.id}">${icon("download")}Result card</button><button data-act="share" data-id="${p.id}">${icon("share")}Share poll</button></div>`;
 }
 const pollBox = (p) => p.poll_options?.length ? `<div class="pollbox" data-poll="${p.id}">${pollInner(p)}</div>` : "";
+
+// Live rooms: upcoming, then live, then ended
+const when = (t) => new Date(t).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+function roomState(start, end) {
+  const now = Date.now(), wait = new Date(start) - now;
+  if (now > new Date(end)) return ["ended", "Event ended"];
+  if (wait <= 0) return ["on", "LIVE NOW"];
+  const s = Math.ceil(wait / 1000), d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return ["soon", "Starts in " + (d ? `${d}d ${h}h ${m}m` : h ? `${h}h ${m}m` : `${m}m ${s % 60}s`)];
+}
+const badge = (p) => {
+  if (!p.starts_at) return "";
+  const [state, label] = roomState(p.starts_at, p.ends_at);
+  return `<div class="event ${state}" data-start="${p.starts_at}" data-end="${p.ends_at}">${icon("clock")}<b>${label}</b><span>${when(p.starts_at)}</span></div>`;
+};
+function tick() {
+  document.querySelectorAll(".event").forEach((x) => {
+    const [state, label] = roomState(x.dataset.start, x.dataset.end);
+    x.className = "event " + state;
+    x.querySelector("b").textContent = label;
+  });
+  const form = $("#comment[data-id]"), room = $("#content .event");
+  if (!form || !room) return;
+  const closed = !room.classList.contains("on"), box = $("textarea", form);
+  box.disabled = closed;
+  box.placeholder = !closed ? "Add a comment" : room.classList.contains("soon") ? "Comments open when the event starts" : "This room has ended";
+  $("button.solid", form).disabled = closed || !!form.dataset.busy;
+}
+setInterval(tick, 1000);
+// While a room is live, new comments arrive on their own
+setInterval(() => { if (db && !document.hidden && $("#content .event.on") && !$("dialog, #sheet")) render(true); }, 8000);
 
 function card(p, m, full = false) {
   const v = m.votes[p.id];
@@ -120,7 +154,8 @@ function card(p, m, full = false) {
   known.set(p.id, { p, m });
   return `<article data-post="${p.id}">
     <div class="row">${avatar(p.username)}<div>${[p.community, ...(p.tags || [])].map((c) => `<a href="#/c/${esc(c)}"><b>t/${esc(c)}</b></a>`).join(" · ")}
-      <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
+      <div class="mute">${who(p.username)}${mine && !p.username ? " (you)" : ""} · ${ago(p.created_at)}${p.edited_at ? " · edited" : ""}${p.hidden ? " · hidden after reports" : ""}</div></div></div>
+    ${badge(p)}
     ${full ? inner : `<a href="#/post/${p.id}">${inner}</a>`}
     ${pollBox(p)}
     <div class="row meta"><span class="live">● ${p.talking} ${p.talking == 1 ? "person" : "people"} talking now</span><span class="views" data-views="${p.id}">${icon("eye")}<span class="n">${p.view_count || 0}</span> ${p.view_count == 1 ? "view" : "views"}</span></div>
@@ -131,6 +166,7 @@ function card(p, m, full = false) {
       <button class="act" data-act="share" data-id="${p.id}">${icon("share")}Share <span class="n">${p.share_count || 0}</span></button>
       <button class="act save ${m.saved.has(p.id) ? "on" : ""}" data-act="save" data-id="${p.id}">${icon("bookmark")}<span class="label">${m.saved.has(p.id) ? "Saved" : "Save"}</span></button>
       ${full && me && !mine ? `<button class="act" data-act="report" data-id="${p.id}">${icon("flag")}Report</button>` : ""}
+      ${full && mine && !p.hidden ? `<a class="act" href="#/edit/${p.id}">${icon("edit")}Edit</a>` : ""}
       ${full && (mine || me?.is_mod) ? `<button class="act" data-act="delete" data-id="${p.id}">${icon("trash")}Delete</button>` : ""}
     </div></article>`;
 }
@@ -150,6 +186,7 @@ async function feed(name) {
   if (sort === "Top") q = q.order("score", { ascending: false });
   if (sort === "Joined") { const list = await joined(); q = list.length ? q.or(`community.in.(${list}),tags.ov.{${list}}`) : q.eq("community", "-"); }
   const posts = ok(await q.order("created_at", { ascending: false }).limit(50));
+  const rooms = !name && !term ? ok(await db.from("feed").select("id,title,community,starts_at,ends_at").gt("ends_at", new Date().toISOString()).order("starts_at").limit(5)) : [];
   const m = await marks(posts);
   const isIn = mineList.includes(name);
   const head = info ? `<div class="banner"></div><div class="pad">
@@ -161,6 +198,7 @@ async function feed(name) {
   const tabs = ["Hot", "New", "Top", ...(me && !name ? ["Joined"] : [])];
   return `${head}<div class="tabs">${tabs.map((s) => `<button data-act="sort" data-v="${s}" class="${s === sort ? "on" : ""}">${s}</button>`).join("")}
     ${term ? `<button data-act="clearsearch">✕ ${esc(term)}</button>` : ""}</div>
+    ${rooms.length ? `<div class="rooms">${rooms.map((x) => `<a href="#/post/${x.id}">${badge(x)}<b class="clamp">${esc(x.title)}</b><span class="mute">t/${esc(x.community)}</span></a>`).join("")}</div>` : ""}
     <div id="outbox"></div>
     ${cards(posts, m, sort === "Joined" ? "Join a community to fill this feed." : "No posts yet. Be the first to say something.")}`;
 }
@@ -207,30 +245,52 @@ async function postPage(id) {
 
 async function composer() {
   const [all, mineList] = await Promise.all([communities(), joined()]);
-  const from = sessionStorage.getItem("from");
-  all.sort((a, b) => mineList.includes(b.name) - mineList.includes(a.name));
+    all.sort((a, b) => a.private - b.private || mineList.includes(b.name) - mineList.includes(a.name));
   return `<form id="new" class="compose">
     <div class="row bar"><button type="button" data-act="back">Cancel</button><button class="solid" id="postbtn" disabled>Post</button></div>
     <div class="write">${avatar(me.username)}<div class="grow">
-      <select name="community" aria-label="Community">${all.map((c) => `<option ${c.name === from ? "selected" : ""} data-private="${c.private ? 1 : ""}" value="${esc(c.name)}">t/${esc(c.name)}</option>`).join("")}</select>
+      <select name="community" id="community-pick" aria-label="Community"><option value="" disabled selected>Choose community</option>${all.map((c) => `<option data-private="${c.private ? 1 : ""}" value="${esc(c.name)}">t/${esc(c.name)}${c.private ? " (invite only)" : ""}</option>`).join("")}</select>
+      <div class="warn" id="privatenote" role="status" hidden></div>
       <div class="tags" aria-label="Also tag up to 2 communities"><span class="mute">Also in:</span>${all.filter((c) => !c.private).map((c) => `<button type="button" class="tag" data-act="tag" data-name="${esc(c.name)}" aria-pressed="false">t/${esc(c.name)}</button>`).join("")}</div>
       <textarea name="text" maxlength="5000" placeholder="What's happening?" aria-label="Post text"></textarea>
       <div id="pollfields" class="stack" hidden>
         <input name="option" maxlength="60" placeholder="Option 1" aria-label="Option 1">
         <input name="option" maxlength="60" placeholder="Option 2" aria-label="Option 2">
         <button type="button" data-act="addoption">${icon("plus")}Add option</button></div>
+      <div id="eventfields" class="stack" hidden>
+        <label class="mute">Starts<input type="datetime-local" name="starts"></label>
+        <label class="mute">Runs for<select name="minutes"><option value="60">1 hour</option><option value="30">30 minutes</option><option value="120">2 hours</option><option value="240">4 hours</option></select></label></div>
       <div id="preview"></div></div></div>
     <div class="row tools">
       <label class="pill tool">${icon("image")}Photo<input type="file" accept="image/*" hidden></label>
       <button type="button" class="tool" data-act="toggle" data-name="poll" aria-pressed="false">${icon("poll")}Poll</button>
+      <button type="button" class="tool" data-act="toggle" data-name="event" aria-pressed="false">${icon("clock")}Live room</button>
       <button type="button" class="tool" data-act="toggle" data-name="anon" aria-pressed="false">${icon("mask")}Anonymous</button>
       <button type="button" class="tool" data-act="toggle" data-name="allow" aria-pressed="false">${icon("comment")}Anon replies</button>
       <span class="grow"></span><span class="mute" id="count"></span>
     </div></form>`;
 }
 
+let editing = null;
+async function editPage(id) {
+  const p = ok(await db.from("feed").select("*").eq("id", id).maybeSingle());
+  const mine = p && (p.author === me.id || ok(await db.from("anon_posts").select("post_id").eq("post_id", id)).length);
+  if (!mine) return '<div class="empty">You can only edit your own posts.</div>';
+  const locked = p.poll_options && p.poll_counts.some(Boolean);
+  editing = p;
+  return `<form id="edit" class="compose" data-id="${p.id}">
+    <div class="row bar"><button type="button" data-act="close">Cancel</button><b>Edit post</b><button class="solid" id="postbtn">Save</button></div>
+    <div class="write">${avatar(p.username)}<div class="grow">
+      ${locked ? '<div class="warn" role="status">People have voted, so the question is locked. You can still change the photo.</div>' : ""}
+      <textarea name="text" maxlength="5000" aria-label="Post text" ${locked ? "readonly" : ""}>${esc([p.title, p.body].filter(Boolean).join("\n"))}</textarea>
+      ${p.image_url ? `<div id="current">${frame(p.image_url)}<button type="button" data-act="dropphoto">${icon("trash")}Remove photo</button></div>` : ""}
+      <div id="preview"></div></div></div>
+    <div class="row tools"><label class="pill tool">${icon("image")}${p.image_url ? "Change photo" : "Add photo"}<input type="file" accept="image/*" hidden></label>
+      <span class="grow"></span><span class="mute" id="count"></span></div></form>`;
+}
+
 function authPage(mode) {
-  const title = { login: "Welcome back", signup: "Join Tatah", forgot: "Reset your password", newpassword: "Choose a new password" }[mode];
+  const title = { login: "Welcome back", signup: "Join Tatah.Site", forgot: "Reset your password", newpassword: "Choose a new password" }[mode];
   const button = { login: "Log in", signup: "Create account", forgot: "Send reset link", newpassword: "Save password" }[mode];
   return `<form id="auth" class="pad stack" data-mode="${mode}" novalidate>
     ${mode === "login" || mode === "signup" ? `<div class="segment"><a href="#/login" class="${mode === "login" ? "on" : ""}">Log in</a><a href="#/signup" class="${mode === "signup" ? "on" : ""}">Sign up</a></div>` : ""}
@@ -253,12 +313,16 @@ async function profile() {
   const kept = savedIds.length ? ok(await db.from("feed").select("*").in("id", savedIds)) : [];
   const mine = ok(await db.from("profiles").select("bio").eq("id", me.id).single());
   const m = await marks([...named, ...hidden, ...kept]);
+  const invites = ok(await db.rpc("invite_count", { p_user: me.id })) || 0;
   return `<div class="banner"></div><div class="pad row">${avatar(me.username)}<div class="grow"><h1>u/${esc(me.username)}</h1>
       <div class="mute">${named.reduce((n, p) => n + p.score, 0)} Tally</div></div><button data-act="logout">Log out</button></div>
     <div class="pad" id="bioview"><p id="biotext">${esc(mine.bio)}</p>
       <div class="row"><button data-act="openform" data-name="bio">${mine.bio ? "Edit bio" : "Add bio"}</button><a class="pill" href="#/u/${esc(me.username)}">View public profile</a></div></div>
     <form id="bio" class="pad stack" hidden><textarea name="bio" rows="3" maxlength="200" placeholder="Tell people about yourself" aria-label="Bio">${esc(mine.bio)}</textarea>
       <div class="row"><button class="solid">Save</button><button type="button" data-act="closeform" data-name="bio">Cancel</button></div></form>
+    <div class="pad"><div class="row"><b class="grow">Invite rewards</b>${rankTag(invites)}</div>
+      <p class="mute">${invites} ${invites === 1 ? "friend has" : "friends have"} joined and posted. 1 earns Connector, 5 Builder, 20 Champion.</p>
+      <div class="row"><button class="solid" data-act="invitefriends">${icon("share")}Invite friends</button>${installed() ? "" : `<button data-act="install">${icon("download")}Install app</button>`}</div></div>
     ${me.is_mod ? `<div class="pad"><a class="pill wide" href="#/stats">${icon("chart")}Visitor analytics</a></div>` : ""}
     ${me.is_mod ? `<div class="pad"><a class="pill solid wide" href="#/mod">${icon("shield")}Moderator tools</a></div>` : ""}
     <h2 class="pad">Your posts</h2>${cards(named, m, "You haven't posted yet.")}
@@ -275,10 +339,11 @@ async function userPage(name) {
     db.from("comments").select("id,post_id,body,image_url,created_at,posts(title)").eq("author", u.id).order("created_at", { ascending: false }).limit(50),
   ]);
   const posts = ok(p), comments = ok(c), m = await marks(posts);
+  const invites = ok(await db.rpc("invite_count", { p_user: u.id })) || 0;
   const list = utab === "Posts" ? cards(posts, m, "No posts yet.")
     : comments.map((x) => `<a href="#/post/${x.post_id}"><div class="pad"><div class="mute">On: ${esc(x.posts?.title)} · ${ago(x.created_at)}</div><p>${esc(x.body)}</p>${frame(x.image_url)}</div></a>`).join("") || '<div class="empty">No comments yet.</div>';
   return `<div class="tabs"><button data-act="close">${icon("back")}Back</button></div><div class="banner"></div>
-    <div class="pad"><div class="row">${avatar(u.username)}<div><h1>u/${esc(u.username)}</h1>
+    <div class="pad"><div class="row">${avatar(u.username)}<div><h1>u/${esc(u.username)} ${rankTag(invites)}</h1>
       <div class="mute">${posts.reduce((n, x) => n + x.score, 0)} Tally · joined ${new Date(u.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}</div></div></div>
       ${u.bio ? `<p>${esc(u.bio)}</p>` : ""}
       ${me && me.id !== u.id ? `<button data-act="block" data-name="${u.id}" class="${blocked.has(u.id) ? "on" : ""}">${blocked.has(u.id) ? "Unblock" : "Block"}</button>` : ""}</div>
@@ -374,10 +439,11 @@ function paint(html, page) {
   if (form && fresh && freshForm?.dataset.id === form.dataset.id) { if (html !== painted) swap($("#content"), fresh); }
   else if (html !== painted || !app.firstElementChild || app.querySelector(".bone")) { clearPhoto(); replyTo = null; swap(app, next.content); }
   painted = html;
-  document.body.classList.toggle("composing", page === "submit" && !!me);
+  document.body.classList.toggle("composing", (page === "submit" || page === "edit") && !!me && !!$(".compose", app));
   document.body.classList.toggle("reading", page === "post" && !!$("#comment"));
   syncTags();
   drawOutbox();
+  tick();
   place();
   const tab = { "": "#/", c: "#/communities", communities: "#/communities", newcommunity: "#/communities", submit: "#/submit", profile: "#/profile" }[route()[1] ?? ""];
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("here", a.getAttribute("href") === tab));
@@ -389,8 +455,8 @@ function paint(html, page) {
 async function render(refresh = false) {
   const mine = ++turn;
   const [, page = "", arg = ""] = route();
-  const needsLogin = ["submit", "profile", "newcommunity", "stats", "alerts"].includes(page) && !me;
-  const isForm = needsLogin || ["submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
+  const needsLogin = ["submit", "edit", "profile", "newcommunity", "stats", "alerts"].includes(page) && !me;
+  const isForm = needsLogin || ["edit", "submit", "newcommunity", "login", "signup", "forgot", "newpassword"].includes(page);
   const moved = shownRoute !== location.hash;
   if (isForm && !moved && refresh) return;
   const key = `${location.hash}|${sort}|${term}|${utab}`;
@@ -411,6 +477,7 @@ async function render(refresh = false) {
       : page === "mod" ? modPage()
       : page === "stats" ? statsPage()
       : page === "alerts" ? alertsPage()
+      : page === "edit" ? editPage(Number(arg))
       : page === "submit" ? composer() : page === "profile" ? profile()
       : page === "communities" ? communityList() : page === "newcommunity" ? newCommunity()
       : ["login", "signup", "forgot", "newpassword"].includes(page) ? authPage(page) : feed());
@@ -579,13 +646,81 @@ async function sendViews() {
 }
 new MutationObserver(() => app.querySelectorAll("article[data-post]").forEach((a) => watcher.observe(a))).observe(app, { childList: true, subtree: true });
 
+/* ---------- Result card, install, invites ---------- */
+function drawCard(p) {
+  const cv = Object.assign(document.createElement("canvas"), { width: 1080, height: 1920 }), g = cv.getContext("2d");
+  const wrap = (text, x, y, width, lineHeight, max) => {
+    const words = text.split(/\s+/);
+    let line = "", lines = [];
+    for (const w of words) {
+      if (line && g.measureText(line + " " + w).width > width) { lines.push(line); line = w; }
+      else line = line ? line + " " + w : w;
+    }
+    lines.push(line);
+    if (lines.length > max) { lines = lines.slice(0, max); lines[max - 1] += "…"; }
+    lines.forEach((l, i) => g.fillText(l, x, y + i * lineHeight, width));
+    return y + lines.length * lineHeight;
+  };
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 1080, 1920);
+  g.fillStyle = "#d93a00"; g.fillRect(0, 0, 1080, 200);
+  g.fillStyle = "#fff"; g.font = "bold 72px system-ui,sans-serif"; g.fillText("tatah.site", 80, 128);
+  g.fillStyle = "#0f1a1c"; g.font = "bold 64px system-ui,sans-serif";
+  let y = wrap(p.title, 80, 340, 920, 80, 4) + 50;
+  const total = p.poll_counts.reduce((a, b) => a + b, 0);
+  p.poll_options.forEach((o, i) => {
+    const pct = total ? Math.round((p.poll_counts[i] / total) * 100) : 0;
+    g.fillStyle = "#eef0f2"; g.fillRect(80, y, 920, 150);
+    g.fillStyle = "#f6c3ae"; g.fillRect(80, y, 9.2 * pct, 150);
+    g.fillStyle = "#0f1a1c"; g.font = "44px system-ui,sans-serif"; g.fillText(o, 115, y + 92, 690);
+    g.font = "bold 52px system-ui,sans-serif"; g.textAlign = "right"; g.fillText(pct + "%", 965, y + 94); g.textAlign = "left";
+    y += 180;
+  });
+  g.fillStyle = "#5c6c74"; g.font = "36px system-ui,sans-serif";
+  g.fillText(`${total} votes so far · Opinion poll, not a survey`, 80, y + 40);
+  g.fillStyle = "#d93a00"; g.font = "bold 56px system-ui,sans-serif"; g.fillText("Vote now:", 80, 1760);
+  g.fillStyle = "#0f1a1c"; g.font = "48px system-ui,sans-serif"; g.fillText(`${location.host}/p/${p.id}`, 80, 1840, 920);
+  return cv;
+}
+async function shareCard(p) {
+  const blob = await new Promise((done) => drawCard(p).toBlob(done, "image/png"));
+  const file = new File([blob], "tatah-poll.png", { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "tatah-poll.png" });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast("Card saved. Post it to your status.");
+}
+let installer = null;
+const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installer = e; });
+async function install() {
+  if (installer) { installer.prompt(); await installer.userChoice; installer = null; return; }
+  const apple = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  await ask("Add Tatah.Site to your phone", apple ? "Tap your browser's Share button, then choose Add to Home Screen." : "Open your browser menu, then choose Install app or Add to Home screen.", "Got it");
+}
+const invitedBy = new URLSearchParams(location.search).get("ref");
+if (invitedBy && /^[A-Za-z0-9_]{3,20}$/.test(invitedBy)) store.set("tatah_ref", invitedBy);
+const rank = (n) => (n >= 20 ? "Champion" : n >= 5 ? "Builder" : n >= 1 ? "Connector" : "");
+const rankTag = (n) => (rank(n) ? `<span class="rank">${icon("shield")}${rank(n)}</span>` : "");
+
 /* ---------- Events ---------- */
+// Post needs both some text and a chosen community (editing only needs text)
+function postReady() {
+  const form = $("#new, #edit");
+  if (form) $("#postbtn").disabled = !$("textarea", form).value.trim() || $("#community-pick", form)?.value === "";
+}
+
 // The main community can't also be a tag, and invite-only posts can't be tagged elsewhere
 function syncTags() {
-  const select = $("#new select");
+  const select = $("#community-pick");
   if (!select) return;
   const closed = !!select.selectedOptions[0]?.dataset.private;
   $("#new .tags").hidden = closed;
+  $("#privatenote").hidden = !closed;
+  $("#privatenote").textContent = closed ? `Invite only: only members of t/${select.value} will see this post.` : "";
   $("#new .tags").querySelectorAll(".tag").forEach((t) => {
     t.hidden = t.dataset.name === select.value;
     if (t.hidden || closed) { t.setAttribute("aria-pressed", "false"); t.classList.remove("on"); }
@@ -593,7 +728,7 @@ function syncTags() {
 }
 
 document.addEventListener("change", async (e) => {
-  if (e.target.name === "community") return syncTags();
+  if (e.target.name === "community") { syncTags(); return postReady(); }
   if (e.target.type !== "file" || !e.target.files[0]) return;
   try {
     const blob = await shrink(e.target.files[0]);
@@ -607,13 +742,13 @@ document.addEventListener("change", async (e) => {
 
 document.addEventListener("input", (e) => {
   const t = e.target;
-  if (t.tagName === "TEXTAREA" && t.closest("#comment, #new")) {
+  if (t.tagName === "TEXTAREA" && t.closest("#comment, #new, #edit")) {
     t.style.height = "auto";
     t.style.height = t.scrollHeight + "px";
   }
   if (t.name === "text") {
     $("#count").textContent = t.value.length > 4500 ? `${5000 - t.value.length} left` : "";
-    $("#postbtn").disabled = !t.value.trim();
+    postReady();
   }
   if (t.getAttribute("aria-invalid")) t.removeAttribute("aria-invalid");
 });
@@ -622,7 +757,7 @@ document.addEventListener("input", (e) => {
 const vv = window.visualViewport;
 function place() {
   if (!vv) return;
-  const c = $("#new");
+  const c = $(".compose");
   if (c) { // the whole composer fits the space the keyboard leaves
     c.style.top = Math.round(vv.offsetTop) + "px";
     c.style.height = Math.round(vv.height) + "px";
@@ -641,7 +776,7 @@ addEventListener("scroll", place, { passive: true });
 for (const type of ["focusin", "focusout", "input"]) document.addEventListener(type, () => { requestAnimationFrame(place); setTimeout(place, 350); });
 // Tapping a button in the bar must not close the keyboard
 for (const type of ["pointerdown", "mousedown"]) document.addEventListener(type, (e) => {
-  if (e.target.closest("#comment button, #new .tools button") && document.activeElement?.matches("textarea")) e.preventDefault();
+  if (e.target.closest("#comment button, .compose .tools button") && document.activeElement?.matches("textarea")) e.preventDefault();
 });
 
 document.addEventListener("click", async (e) => {
@@ -649,14 +784,17 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
-    if (!["closetoast", "addoption", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
+    if (!["closetoast", "install", "pollcard", "dropphoto", "addoption", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "closesheet") { if (e.target === b) closeSheet(); return; }
     if (act === "retry") return render();
     if (act === "back") return history.length > 1 ? history.back() : (location.hash = "#/");
     if (act === "sort") { sort = v; return render(); }
     if (act === "clearsearch") { term = ""; $("#search input").value = ""; return render(); }
+    if (act === "install") return await install();
+    if (act === "invitefriends") return await shareLink(`${location.origin}/?ref=${me.username}`);
     if (act === "nophoto") return clearPhoto();
+    if (act === "dropphoto") return $("#current").remove();
     if (act === "addoption") {
       const n = $("#pollfields").querySelectorAll("input").length + 1;
       b.insertAdjacentHTML("beforebegin", `<input name="option" maxlength="60" placeholder="Option ${n}" aria-label="Option ${n}">`);
@@ -685,6 +823,7 @@ document.addEventListener("click", async (e) => {
         $("#new textarea").placeholder = on ? "Ask a question" : "What's happening?";
         if (on) $("#pollfields input").focus();
       }
+      if (name === "event") $("#eventfields").hidden = !on;
       const w = $("#warn");
       if (w && b.closest("#comment")) w.textContent = warning(me.username, !!w.dataset.allowed, on);
       return place();
@@ -710,6 +849,7 @@ document.addEventListener("click", async (e) => {
       drawOutbox();
       return await removeImages([o.image]);
     }
+    if (act === "pollcard") return await shareCard(known.get(id).p);
     if (act === "pollvote") {
       const box = b.closest(".pollbox");
       if (box.dataset.busy) return;
@@ -869,7 +1009,7 @@ async function authSubmit(form, f) {
   const mode = form.dataset.mode;
   const email = (f.get("email") || "").trim(), password = f.get("password") || "", username = (f.get("username") || "").trim();
   const bad = (field, message) => { const el = form.elements[field]; el.setAttribute("aria-invalid", "true"); el.focus(); throw new Error(message); };
-  const back = location.origin + location.pathname;
+  const back = location.origin + "/";
   if (mode === "signup" && !/^[A-Za-z0-9_]{3,20}$/.test(username)) bad("username", "Username needs 3-20 letters, numbers or _ (no spaces).");
   if (mode !== "newpassword" && !/^\S+@\S+\.\S+$/.test(email)) bad("email", "Enter a valid email address.");
   if (mode !== "forgot" && !password) bad("password", "Enter your password.");
@@ -885,7 +1025,7 @@ async function authSubmit(form, f) {
   }
   if (mode === "signup") {
     if (ok(await db.from("profiles").select("id").ilike("username", like(username))).length) bad("username", "That username is taken. Try another.");
-    const data = ok(await db.auth.signUp({ email, password, options: { data: { username }, emailRedirectTo: back } }));
+    const data = ok(await db.auth.signUp({ email, password, options: { data: { username, ref: store.get("tatah_ref") }, emailRedirectTo: back } }));
     if (data.user && data.user.identities?.length === 0) bad("email", "That email already has an account. Log in instead.");
     if (!data.session) {
       form.innerHTML = `<h1>Check your email</h1><p>We sent a confirmation link to <b>${esc(email)}</b>. Tap it, then log in.</p><a class="pill solid wide" href="#/login">Go to log in</a>`;
@@ -911,14 +1051,23 @@ document.addEventListener("submit", async (e) => {
       // The first line becomes the headline
       let title = text.split("\n")[0];
       if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
-      const community = f.get("community"), tags = [...form.querySelectorAll(".tag[aria-pressed=true]")].map((x) => x.dataset.name), anon = pressed($("[data-name=anon]", form));
+      const community = f.get("community");
+      if (!community) return toast("Choose a community first.", true);
+      const tags = [...form.querySelectorAll(".tag[aria-pressed=true]")].map((x) => x.dataset.name), anon = pressed($("[data-name=anon]", form));
       let poll = null;
       if (pressed($("[data-name=poll]", form))) {
         poll = f.getAll("option").map((o) => o.trim()).filter(Boolean);
         if (poll.length < 2) return toast("Add at least 2 options.", true);
         if (new Set(poll.map((o) => o.toLowerCase())).size < poll.length) return toast("Poll options must be different.", true);
       }
-      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags, p_poll: poll } });
+      let starts = null;
+      if (pressed($("[data-name=event]", form))) {
+        const t = new Date(f.get("starts"));
+        if (isNaN(t)) return toast("Choose when the event starts.", true);
+        if (t < Date.now() - 240000 || t > Date.now() + 59 * 86400000) return toast("Pick a time from now up to 59 days ahead.", true);
+        starts = t.toISOString();
+      }
+      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags, p_poll: poll, p_starts: starts, p_minutes: starts ? Number(f.get("minutes")) : null } });
       sort = "New"; term = "";
       location.replace("#/");
     } else {
@@ -980,6 +1129,29 @@ document.addEventListener("submit", async (e) => {
   if (errorLine) errorLine.textContent = "";
   try {
     if (form.id === "auth") await authSubmit(form, f);
+    if (form.id === "edit") {
+      const p = editing, locked = p.poll_options && p.poll_counts.some(Boolean);
+      const text = f.get("text").trim();
+      if (!text) throw new Error("A post can't be empty.");
+      let title = p.title, body = p.body;
+      // leave the words exactly as they were unless they were changed
+      if (!locked && text !== [p.title, p.body].filter(Boolean).join("\n").trim()) {
+        title = text.split("\n")[0];
+        if (title.length > 200) title = title.slice(0, 200).replace(/\s+\S*$/, "");
+        body = text.slice(title.length).trim();
+      }
+      const fresh = picked ? await upload(picked.blob) : null;
+      const image = fresh ?? ($("#current") ? p.image_url : null);
+      try {
+        ok(await db.rpc("edit_post", { p_post: p.id, p_title: title, p_body: body, p_image: image }));
+      } catch (err) { await removeImages([fresh]); throw err; }
+      if (p.image_url && p.image_url !== image) await removeImages([p.image_url]).catch(console.error);
+      forget();
+      known.delete(p.id);
+      document.activeElement.blur();
+      toast("Post updated.");
+      if (navigated) history.back(); else location.replace("#/post/" + p.id);
+    }
     if (form.id === "community") {
       const name = f.get("name").trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) throw new Error("Name needs 3-20 letters, numbers or _ (no spaces).");
@@ -1011,6 +1183,7 @@ async function loadMe() {
 }
 
 addEventListener("hashchange", (e) => {
+  if (location.pathname.startsWith("/p/") && !location.hash.startsWith("#/post/")) history.replaceState(history.state, "", "/" + location.hash);
   navigated = true;
   positions.set(new URL(e.oldURL).hash, scrollY);
   if (!location.hash.startsWith("#/u/")) utab = "Posts";
@@ -1019,6 +1192,9 @@ addEventListener("hashchange", (e) => {
   render();
 });
 
+// A shared link like /p/12 opens that post and keeps its clean address
+const direct = location.pathname.match(/^\/p\/(\d+)$/)?.[1];
+if (direct && !location.hash) history.replaceState(null, "", `${location.pathname}#/post/${direct}`);
 // Show the last home page at once while the connection starts
 me = store.get("tatah_me");
 const saved = store.get("tatah_home");
