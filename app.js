@@ -109,20 +109,13 @@ const joined = async () => (me ? ok(await db.from("memberships").select("communi
 // Poll results show only after you've voted, so they don't sway the choice
 let myPolls = store.get("tatah_polls") || {};
 function pollInner(p, choice = myPolls[p.id]) {
-  const counts = p.poll_counts, sum = counts.reduce((a, b) => a + b, 0), voters = p.poll_voters || sum;
-  const votes = `${voters} ${voters === 1 ? "vote" : "votes"}`;
-  if (choice == null) {
-    const act = p.poll_multi ? "pollpick" : "pollvote";
-    return (p.poll_multi ? '<div class="mute">Pick all that apply, then tap Vote</div>' : "")
-      + p.poll_options.map((o, i) => `<button class="choice" data-act="${act}" data-id="${p.id}" data-v="${i}"${p.poll_multi ? ' aria-pressed="false"' : ""}>${esc(o)}</button>`).join("")
-      + (p.poll_multi ? `<button class="solid" data-act="pollsubmit" data-id="${p.id}">Vote</button>` : "")
-      + `<div class="mute">${votes} · No account needed</div>`;
-  }
-  const mine = [].concat(choice);
+  const counts = p.poll_counts, total = counts.reduce((a, b) => a + b, 0);
+  const votes = `${total} ${total === 1 ? "vote" : "votes"}`;
+  if (choice == null) return p.poll_options.map((o, i) => `<button class="choice" data-act="pollvote" data-id="${p.id}" data-v="${i}">${esc(o)}</button>`).join("") + `<div class="mute">${votes} · Tap to vote, no account needed</div>`;
   return p.poll_options.map((o, i) => {
-    const pct = voters ? Math.round((counts[i] / voters) * 100) : 0;
-    return `<div class="result ${mine.includes(i) ? "mine" : ""}"><i style="width:${pct}%"></i><span>${esc(o)}${mine.includes(i) ? " ✓" : ""}</span><b>${pct}%</b></div>`;
-  }).join("") + `<div class="mute">${votes}${p.poll_multi ? " · People could pick several" : ""} · Opinion poll, not a scientific survey</div><div class="row"><button data-act="pollcard" data-id="${p.id}">${icon("download")}Result card</button><button data-act="share" data-id="${p.id}">${icon("share")}Share poll</button></div>`;
+    const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+    return `<div class="result ${i === choice ? "mine" : ""}"><i style="width:${pct}%"></i><span>${esc(o)}${i === choice ? " ✓" : ""}</span><b>${pct}%</b></div>`;
+  }).join("") + `<div class="mute">${votes} · Opinion poll, not a scientific survey</div><div class="row"><button data-act="pollcard" data-id="${p.id}">${icon("download")}Result card</button><button data-act="share" data-id="${p.id}">${icon("share")}Share poll</button></div>`;
 }
 const pollBox = (p) => p.poll_options?.length ? `<div class="pollbox" data-poll="${p.id}">${pollInner(p)}</div>` : "";
 
@@ -267,8 +260,7 @@ async function composer() {
       <div id="pollfields" class="stack" hidden>
         <input name="option" maxlength="60" placeholder="Option 1" aria-label="Option 1">
         <input name="option" maxlength="60" placeholder="Option 2" aria-label="Option 2">
-        <button type="button" data-act="addoption">${icon("plus")}Add option</button>
-        <label class="row"><input type="checkbox" name="multi" class="check"><span>Let people pick more than one</span></label></div>
+        <button type="button" data-act="addoption">${icon("plus")}Add option</button></div>
       <div id="eventfields" class="stack" hidden>
         <label class="mute">Starts<input type="datetime-local" name="starts"></label>
         <label class="mute">Runs for<select name="minutes"><option value="60">1 hour</option><option value="30">30 minutes</option><option value="120">2 hours</option><option value="240">4 hours</option></select></label></div>
@@ -683,15 +675,14 @@ function drawCard(p) {
   g.fillStyle = "#fff"; g.font = "bold 72px system-ui,sans-serif"; g.fillText("Tatah.Site", 80, 128);
   g.fillStyle = "#0f1a1c"; g.font = "bold 64px system-ui,sans-serif";
   let y = wrap(p.title, 80, 340, 920, 80, 4) + 50;
-  const total = p.poll_voters || p.poll_counts.reduce((a, b) => a + b, 0);
-  const step = Math.min(180, Math.floor((1600 - y) / p.poll_options.length)), bar = step - 24;
+  const total = p.poll_counts.reduce((a, b) => a + b, 0);
   p.poll_options.forEach((o, i) => {
     const pct = total ? Math.round((p.poll_counts[i] / total) * 100) : 0;
-    g.fillStyle = "#eef0f2"; g.fillRect(80, y, 920, bar);
-    g.fillStyle = "#f6c3ae"; g.fillRect(80, y, 9.2 * pct, bar);
-    g.fillStyle = "#0f1a1c"; g.font = "44px system-ui,sans-serif"; g.fillText(o, 115, y + bar / 2 + 16, 690);
-    g.font = "bold 52px system-ui,sans-serif"; g.textAlign = "right"; g.fillText(pct + "%", 965, y + bar / 2 + 18); g.textAlign = "left";
-    y += step;
+    g.fillStyle = "#eef0f2"; g.fillRect(80, y, 920, 150);
+    g.fillStyle = "#f6c3ae"; g.fillRect(80, y, 9.2 * pct, 150);
+    g.fillStyle = "#0f1a1c"; g.font = "44px system-ui,sans-serif"; g.fillText(o, 115, y + 92, 690);
+    g.font = "bold 52px system-ui,sans-serif"; g.textAlign = "right"; g.fillText(pct + "%", 965, y + 94); g.textAlign = "left";
+    y += 180;
   });
   g.fillStyle = "#5c6c74"; g.font = "36px system-ui,sans-serif";
   g.fillText(`${total} votes so far · Opinion poll, not a survey`, 80, y + 40);
@@ -806,7 +797,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const { act, v, name } = b.dataset, id = Number(b.dataset.id);
   try {
-    if (!["closetoast", "pollpick", "install", "pollcard", "dropphoto", "addoption", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
+    if (!["closetoast", "install", "pollcard", "dropphoto", "addoption", "openform", "closeform", "toggle", "tag", "showpass", "nophoto"].includes(act)) await dbReady;
     if (act === "closetoast") return ($("#toast").hidden = true);
     if (act === "closesheet") { if (e.target === b) closeSheet(); return; }
     if (act === "retry") return render();
@@ -818,9 +809,9 @@ document.addEventListener("click", async (e) => {
     if (act === "nophoto") return clearPhoto();
     if (act === "dropphoto") return $("#current").remove();
     if (act === "addoption") {
-      const n = $("#pollfields").querySelectorAll("[name=option]").length + 1;
+      const n = $("#pollfields").querySelectorAll("input").length + 1;
       b.insertAdjacentHTML("beforebegin", `<input name="option" maxlength="60" placeholder="Option ${n}" aria-label="Option ${n}">`);
-      if (n >= 8) b.hidden = true;
+      if (n >= 4) b.hidden = true;
       return b.previousElementSibling.focus();
     }
     if (act === "openform" || act === "closeform") {
@@ -872,24 +863,17 @@ document.addEventListener("click", async (e) => {
       return await removeImages([o.image]);
     }
     if (act === "pollcard") return await shareCard(known.get(id).p);
-    if (act === "pollpick") {
-      const on = b.getAttribute("aria-pressed") !== "true";
-      b.setAttribute("aria-pressed", on);
-      return b.classList.toggle("on", on);
-    }
-    if (act === "pollvote" || act === "pollsubmit") {
+    if (act === "pollvote") {
       const box = b.closest(".pollbox");
-      const choices = act === "pollvote" ? [Number(v)] : [...box.querySelectorAll("[aria-pressed=true]")].map((x) => Number(x.dataset.v));
-      if (!choices.length) return toast("Pick at least one option.", true);
       if (box.dataset.busy) return;
       box.dataset.busy = "1";
       try {
-        const res = ok(await db.rpc("vote_poll_many", { p_visitor: visitor, p_post: id, p_choices: choices }));
-        myPolls[id] = res.choices;
+        const res = ok(await db.rpc("vote_poll", { p_visitor: visitor, p_post: id, p_choice: Number(v) }));
+        myPolls[id] = res.choice;
         store.set("tatah_polls", myPolls);
         const post = known.get(id)?.p;
         if (post) {
-          Object.assign(post, { poll_counts: res.counts, poll_voters: res.voters });
+          post.poll_counts = res.counts;
           patch((root) => root.querySelectorAll(`[data-poll="${id}"]`).forEach((x) => (x.innerHTML = pollInner(post))));
         }
       } finally { delete box.dataset.busy; }
@@ -1096,7 +1080,7 @@ document.addEventListener("submit", async (e) => {
         if (t < Date.now() - 240000 || t > Date.now() + 59 * 86400000) return toast("Pick a time from now up to 59 days ahead.", true);
         starts = t.toISOString();
       }
-      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags, p_poll: poll, p_multi: !!poll && f.get("multi") === "on", p_starts: starts, p_minutes: starts ? Number(f.get("minutes")) : null } });
+      queue({ kind: "post", community, tags, anon, text, rpc: "create_post", args: { p_community: community, p_title: title, p_body: text.slice(title.length).trim(), p_anon: anon, p_allow_anon: pressed($("[data-name=allow]", form)), p_tags: tags, p_poll: poll, p_starts: starts, p_minutes: starts ? Number(f.get("minutes")) : null } });
       sort = "New"; term = "";
       location.replace("#/");
     } else {
