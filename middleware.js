@@ -87,7 +87,7 @@ async function handle(url) {
   // One address per post: old or mistyped ones are sent to the readable one
   if (url.pathname !== postPath(p)) return new Response(null, { status: 301, headers: { location: url.origin + postPath(p) + url.search } });
   const comments = await api(`comments?post_id=eq.${value}&select=body,created_at,profiles!comments_author_fkey(username)&order=created_at&limit=100`);
-  const votes = p.poll_counts?.reduce((x, y) => x + y, 0) ?? 0;
+  const votes = p.poll_voters || (p.poll_counts?.reduce((x, y) => x + y, 0) ?? 0);
   let title = clip(p.title, 90);
   let text = clip(p.body || `Join the conversation in t/${p.community}: ${p.comment_count} comments.`, 160);
   if (p.poll_options) {
